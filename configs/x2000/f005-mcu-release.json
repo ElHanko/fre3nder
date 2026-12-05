@@ -14,8 +14,8 @@
     "evidence": "research/docs/klipper-stock.md and qualified Stock Klippy log"
   },
   "fre3nder_release": {
-    "name": "f005-mainline-qualified-2026-08-30",
-    "version": "?-20260830_120730-cde6ec7a76a4",
+    "name": "f005-mainline-qualified-2026.6",
+    "version": "fre3nder-f005-2026.6-0-g09ee49e1",
     "constants": {
       "MCU": "gd32f303xe",
       "CLOCK_FREQ": 120000000,
@@ -23,13 +23,13 @@
     },
     "firmware": {
       "path": "/var/lib/fre3nder/firmware/f005/klipper-f005-mainline.bin",
-      "size": 22528,
-      "sha256": "7035a193779dc070eed540052eadd9db064fd48cee9e45dedc0cb0de73711aec",
+      "size": 24312,
+      "sha256": "f970e4f2ac3ea2665acde8afdc42f5666d41303a3feeeeb1530b27e28c49a456",
       "bootloader_identity": "mcu0_001_G32-mcu0_004_000",
       "license": "GPL-3.0-only",
       "distribution": "embedded in immutable RootFS baseline; replaceable through persistent system overlay"
     },
-    "evidence": "reproducible data dictionary and packaged artifact documented by docs/f005.md"
+    "evidence": "Hardware-tested Fre3nder 2026.6 candidate: automatic MCU transition, Klipper readiness and successful test print."
   },
   "fre3nder_predecessors": {
     "fre3nder-f005-2026.6-0-g09ee49e1": [
