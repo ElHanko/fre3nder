@@ -93,6 +93,7 @@ buildroot_security_patch="$project/patches/buildroot/0004-python-package-securit
 buildroot_toolchain_marker=.fre3nder-toolchain-fingerprint
 klipper_url=$("$project/scripts/source-value" userspace.klipper.repository)
 klipper_commit=$("$project/scripts/source-value" userspace.klipper.commit)
+klipper_tag=$("$project/scripts/source-value" userspace.klipper.tag)
 klipper_patches="$("$project/scripts/source-value" klipper_patch_set.file)
 $("$project/scripts/source-value" klipper_patch_set.mcu_version_patch)"
 kernel_firmware_dir="$work/fre3nder-kernel-firmware"
@@ -646,7 +647,10 @@ fetch_rootfs_inputs() {
 	[ -d "$klipper/.git" ] ||
 		git clone --filter=blob:none --no-checkout "$klipper_url" "$klipper"
 	[ "$(git -C "$klipper" remote get-url origin)" = "$klipper_url" ]
-	git -C "$klipper" fetch origin "$klipper_commit"
+	git -C "$klipper" fetch --no-tags origin "$klipper_commit"
+	git -C "$klipper" fetch --no-tags origin \
+		"refs/tags/$klipper_tag:refs/tags/$klipper_tag"
+	[ "$(git -C "$klipper" rev-parse "refs/tags/${klipper_tag}^{}")" = "$klipper_commit" ]
 	git -C "$klipper" checkout -f --detach "$klipper_commit"
 	[ "$(git -C "$klipper" rev-parse HEAD)" = "$klipper_commit" ]
 

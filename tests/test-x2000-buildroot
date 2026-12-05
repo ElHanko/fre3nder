@@ -92,6 +92,7 @@ assert re.fullmatch(r"[0-9a-f]{40}", sys.argv[2])
 assert data["userspace"]["klipper"] == {
     "repository": "https://github.com/Klipper3d/klipper.git",
     "commit": sys.argv[2],
+    "tag": "v0.14.0",
     "license": "GPL-3.0-only",
     "role": (
         "upstream host runtime and Linux-process MCU source with project "
@@ -1404,6 +1405,8 @@ cache_log=$(prepare_buildroot_output "$cache_output")
 	printf 'new upstream\n' > "$upstream/klippy/serialhdl.py"
 	git -C "$upstream" commit -qam current
 	klipper_commit=$(git -C "$upstream" rev-parse HEAD)
+	klipper_tag=v0.14.0
+	git -C "$upstream" tag "$klipper_tag" "$klipper_commit"
 	klipper_url=$upstream
 	git clone -q "$klipper_url" "$klipper"
 	git -C "$klipper" checkout -q --detach "$previous"

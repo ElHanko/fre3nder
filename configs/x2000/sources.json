@@ -130,6 +130,7 @@
     "klipper": {
       "repository": "https://github.com/Klipper3d/klipper.git",
       "commit": "c9559fa04ec6b11fb1a9a1610903546319fcf310",
+      "tag": "v0.14.0",
       "license": "GPL-3.0-only",
       "role": "upstream host runtime and Linux-process MCU source with project passive-UART patch"
     },
