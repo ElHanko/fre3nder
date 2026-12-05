@@ -11,17 +11,17 @@
     "source": {
       "role": "productive upstream Linux baseline",
       "url": "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git",
-      "commit": "7595a62d45ee1a2297eafa5f2ef5d0a45142d84d",
-      "tree": "d07c331ebf5acbde9ebf9caea9eac6e33b07ad77"
+      "commit": "c75c928bb4af01748aa107d9fb254e7ac79c49a9",
+      "tree": "783e441c1ae43b0e8d533aa5e287820fc20416ef"
     },
-    "kernel_version": "7.3.4",
+    "kernel_version": "7.3.7",
     "kernel_localversion": "-fre3nder",
     "preemption_model": "PREEMPT",
     "preempt_rt_enabled": false,
     "patch_series": {
       "role": "productive ordered Fre3nder X2000 kernel patch series on the pinned upstream Linux baseline",
       "baseline_ref": "kernel.source.commit",
-      "result_tree": "7abdbf56ee232e7e789e7183ff98b7a2b12ec1a6",
+      "result_tree": "a032aa4210176678feea5cc38706b5f59b7e2888",
       "patches": [
         {
           "order": 1,
@@ -120,23 +120,23 @@
     }
   },
   "buildroot": {
-    "version": "2025.02.19",
+    "version": "2025.02.20",
     "url": "https://gitlab.com/buildroot.org/buildroot.git",
-    "commit": "4f924fd52841608d68ac3dcb83fccee8b8c90316",
+    "commit": "2f9129e7909bff6d78ae8cfda3d0e73503dfcac6",
     "source": "upstream Buildroot",
     "legacy_adoption_commit": "d030e36bbc9669230c015be971b14b6e062cfdde"
   },
   "userspace": {
     "klipper": {
       "repository": "https://github.com/Klipper3d/klipper.git",
-      "commit": "29d4ec2d6d840ee839333306003a400da186d41d",
+      "commit": "c9559fa04ec6b11fb1a9a1610903546319fcf310",
       "license": "GPL-3.0-only",
       "role": "upstream host runtime and Linux-process MCU source with project passive-UART patch"
     },
     "fre3nderscreen": {
       "repository": "https://github.com/ElHanko/fre3nderscreen.git",
-      "release": "2026.4.a",
-      "commit": "e5bce78a75c200d22ac633c499023cfcfc74eb7a",
+      "release": "2026.4",
+      "commit": "a5f95be06dcdf47bfdb6a15622f52d9b69d6820f",
       "license": "GPL-3.0-only",
       "role": "Fre3nderScreen native framebuffer and evdev local UI",
       "submodules": {

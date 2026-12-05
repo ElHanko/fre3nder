@@ -4,6 +4,40 @@ This file records the user-visible and architecturally relevant changes of
 Fre3nder releases. Technical documentation describes the current system rather
 than preserving release-specific acceptance checklists.
 
+## 2026.6
+
+Fre3nder 2026.6 is the **Maintenance & Stability Release**.
+
+### X2000 and print stack
+
+- Moved the X2000 kernel to Linux 7.3.7. The Fre3nder changes include corrected
+  SMP CPU accounting, L2 cache invalidation for DMA, partition sizing after
+  the GPT end adjustment, per-controller MSC clock selection, and serialized
+  UART PIO and console access.
+- Updated Buildroot to 2025.02.20 LTS, including Python 3.12.16 and Linux
+  6.6.162 userspace headers. The MIPS toolchain and ABI contracts are unchanged.
+- Updated Klipper to the v0.14.0 release with the existing F005 and X2000
+  integration patches. The F005 candidate build uses the final 2026.6 runtime
+  version and retains the Stock-compatible bootloader identity.
+- Added the matching 0.20 mm OrcaSlicer Standard process preset.
+
+### Maintenance and applications
+
+- Added browser downloads for verified backups during OTA preparation.
+- The factory seed now upgrades an installed official Fre3nderScreen when the
+  seed has a higher release serial. Display selection and application data are
+  preserved, and removed optional apps stay removed.
+- Fre3nderScreen's macro name and play icon share a larger touch target. Long
+  names use up to two display lines, and the full name is used for macro
+  execution and visibility settings.
+- The companion app recipes prepare Fre3nderScreen 2026.4, Moonraker
+  `73e8d79` with metadata parsing and Spoolman fixes, Fluidd 1.38.1, and
+  OctoApp 3.2.5.
+- Refreshed the Apprise notification wheel in Moonraker and the Certifi,
+  dnspython and pyasn1 wheels in OctoApp for security fixes.
+- Updated the RootFS packages to Tornado 6.5.8, urllib3 2.8.0 and pyasn1 0.6.5.
+  Backported Pillow fixes for PSD tile bounds and APNG memory allocation.
+
 ## 2026.5
 
 ### Installation and storage
