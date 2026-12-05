@@ -77,7 +77,7 @@ Example shape:
   "ok": true,
   "operation": "system-status",
   "system": {
-    "version": "2026.5.a",
+    "version": "2026.6",
     "root_status": "active"
   }
 }

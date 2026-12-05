@@ -1,12 +1,8 @@
 # Fre3nder roadmap
 
-Fre3nder has a qualified open printer stack and usable-system baseline for the
-investigated Ender-3 V3 KE. The project now moves from proving that platform to
-making releases easier to maintain, install, update, and extend.
-
-Completed release work and historical milestones are documented in the project
-[`CHANGELOG.md`](../CHANGELOG.md). This roadmap intentionally focuses on future
-work.
+Active feature development pauses after Fre3nder 2026.6. The topics below
+apply if development resumes. See the [changelog](../CHANGELOG.md) for
+released work.
 
 ## Next
 
@@ -28,12 +24,8 @@ Fre3nderScreen display so fewer tasks require the web UI or SSH.
 
 ### Managed applications
 
-Extend the signed `.fre3app` model beyond the previously qualified Fluidd path as
-real applications require it, and prove that the generic layer works for more
-than one useful application or frontend. Improve install, remove, status,
-restore, version/pin, dependency, discovery, and user-management behavior while
-keeping catalog work demand-driven. Avoid introducing a general package-manager
-framework without a concrete need.
+Improve the [signed app lifecycle](apps.md) where app installation, recovery,
+or discovery has a concrete need.
 
 ### Platform updates and rollback
 
@@ -83,10 +75,7 @@ path.
 
 ## Exploratory
 
-- Consider OctoApp as an application and Mainsail or other compatible web
-  frontends as candidates when a concrete use case justifies expanding and
-  validating the managed-application model. They are not promised release
-  contents.
+- Consider additional web frontends when a concrete use case calls for one.
 - Consider Bluetooth qualification and integration only if a concrete use case
   emerges; current WLAN qualification does not cover Bluetooth.
 - Qualify broader Ender-3 V3 KE hardware, board, and Stock-firmware revisions

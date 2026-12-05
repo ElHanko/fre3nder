@@ -45,11 +45,21 @@ The RootFS uses an XBurst II target patch against upstream Buildroot and an
 internal Buildroot toolchain. The patch records its exact Ingenic SDK and
 upstream Buildroot provenance; no Ingenic userspace toolchain is redistributed.
 
+The [Fre3nder shutdown sequence](storage-layout.md#regular-software-shutdown)
+extends the [Buildroot 2025.02.18 inittab](https://gitlab.com/buildroot.org/buildroot/-/blob/d030e36bbc9669230c015be971b14b6e062cfdde/package/busybox/inittab).
+
 The separate `patches/buildroot/0003-fre3nder-version.patch` labels the verified
-Fre3nder Buildroot source as `-fre3nder`. It records upstream Buildroot 2025.02.19
-and its exact commit in the header and remains GPL-2.0-or-later. The source check
-and required toolchain rebuild are described in
+Fre3nder Buildroot source as `-fre3nder`. Its header records the original
+Buildroot 2025.02.19 baseline. The patch remains GPL-2.0-or-later. The source
+check and required toolchain rebuild are described in
 [Buildroot maintenance](buildroot-maintenance.md).
+
+The [Python security patch](../patches/buildroot/0004-python-package-security.patch)
+records the source releases and their archive and license hashes. Tornado
+is Apache-2.0, urllib3 is MIT and pyasn1 is BSD-2-Clause. Pillow 11.1.0 and its
+[versioned backports](../patches/python-pillow/11.1.0/) use MIT-CMU. Each
+backport identifies its upstream fix and any downstream adaptation. See the
+[MIT-CMU license](../LICENSES/MIT-CMU.txt).
 
 The productive kernel source starts from official stable Linux, with its
 version defined by `kernel.kernel_version` and its upstream URL, commit, and
@@ -80,15 +90,8 @@ record their derivation from `coreflake1/NebulaOS-kernel` at commit
 Applied in order, the patches must produce the source tree
 recorded by `kernel.patch_series.result_tree` in `configs/x2000/sources.json`.
 
-The original provenance split produced
-`40d8b5cee4341505c12373e9bb1386e80241f0d6`, matching the source tree that had
-already been built and hardware-qualified as `6.6.157-fre3nder`. The later
-A/B slot-neutral kernel change updated the Fre3nder-specific board-integration
-layer to remove embedded slot-specific boot arguments, producing a new
-tree while retaining the same provenance-separated patch structure.
-
-The historical Ingenic SDK and RT23 trees remain provenance and migration
-reference material. Neither is a productive kernel source checkout.
+The [kernel port record](../research/docs/x2000-kernel-port-plan.md) traces
+the original patch split and the Ingenic SDK and RT23 references.
 
 All files under `patches/kernel/**` are classified as `GPL-2.0-only` by
 `REUSE.toml`; upstream and third-party copyright notices remain applicable
@@ -106,10 +109,9 @@ GD32F303 bare-metal MCU.
 
 ### IANA timezone data
 
-Buildroot `2025.02.19` at the pinned commit
-`4f924fd52841608d68ac3dcb83fccee8b8c90316` supplies its ordinary `tzdata`
-package (`2026e`) from IANA. Its
-[package recipe](https://gitlab.com/buildroot.org/buildroot/-/blob/4f924fd52841608d68ac3dcb83fccee8b8c90316/package/tzdata/tzdata.mk)
+The [pinned Buildroot release](../configs/x2000/sources.json) supplies IANA
+`tzdata` (`2026e`). Its
+[package recipe](https://gitlab.com/buildroot.org/buildroot/-/blob/2f9129e7909bff6d78ae8cfda3d0e73503dfcac6/package/tzdata/tzdata.mk)
 classifies the data as Public domain and records `LICENSE`; the adjacent
 `tzdata.hash` verifies the source archive and license. The complete default
 zone set is compiled by Buildroot's host-zic and installed as system TZif data.
@@ -201,8 +203,8 @@ RootFS build manifest records the embedded package hash in `system_apps`.
 ## Fre3nderScreen application artifact
 
 The Fre3nder-maintained source is `https://github.com/ElHanko/fre3nderscreen.git`
-(release `2026.4.a`), under `GPL-3.0-only`. The exact source commit and its
-submodules are pinned in `configs/x2000/sources.json`. The repository retains
+under `GPL-3.0-only`. The release, source commit and submodules are pinned in
+`configs/x2000/sources.json`. The repository retains
 original GuppyScreen history and upstream provenance. See
 [release inputs](build.md#fre3nderscreen-release-inputs).
 

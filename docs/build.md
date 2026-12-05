@@ -38,20 +38,13 @@ identities are recorded in the [source manifest](../configs/x2000/sources.json) 
 
 ## Container inputs and outputs
 
-The RootFS fragment uses Buildroot's `BR2_TARGET_TZ_INFO=y`, the complete
-`default` zone list and `BR2_TARGET_LOCALTIME="Etc/UTC"`. With the pinned glibc
-toolchain this selects the normal system `tzdata` package. Core offers only
-installed TZif zones; no Python timezone database or online service is added.
-See [timezone behavior](networking.md#time-and-timezone) and
-[provenance](licensing-and-provenance.md#iana-timezone-data).
-
 The X2000 Kernel, Buildroot and Screen wrappers and the sibling OctoApp native
 builder use `scripts/x2000-build-input-sha256 --snapshot <new-directory>` to
 prepare a temporary project input tree. The existing fingerprint tool copies
 only tracked files from this explicit selection:
 
 - `VERSION`, `build/x2000`, `configs/x2000`, `configs/klipper-f005`;
-- `patches/buildroot`, `patches/kernel`, `patches/klipper`;
+- `patches/buildroot`, `patches/kernel`, `patches/klipper` and `patches/python-pillow`;
 - `scripts/build-x2000`, `scripts/build-x2000-buildroot`,
   `scripts/build-x2000-fre3nderscreen`, `scripts/build-x2000-kernel`,
   `scripts/source-value`, `scripts/x2000-build-input-sha256`;
@@ -90,21 +83,8 @@ consume this record without exposing Git metadata; development fingerprints
 still hash the actual selected inputs with the existing algorithm. Snapshots
 are removed when the host wrapper exits.
 
-The shared Buildroot work tree and X2000 artifact tree remain writable. Existing
-collectors replace artifact subdirectories atomically, so `/artifacts` mounts
-their parent; older component artifacts are writable through it as well. Treat
-these trees as build outputs requiring validation before signing. This phase does not isolate
-builds from each other, remove host execution of tools from that work tree, or
-make arbitrary upstream code safe for unattended builds. Doom's host build and
-the later validation/signing boundary need separate work. No Docker socket or
-additional privileged container options are introduced.
-
-The additional mount audit found a full writable project mount in
-`research/scripts/build-x2000-prototype`. Phase 1 is explicitly limited to the
-productive builders; this historical path remains unchanged. Its complete
-project mount and its provisioned variants' access to local WLAN credentials
-remain documented risks outside this phase. The productive wrappers above do
-not invoke it.
+Builds share the writable work and artifact directories. Verify the component
+artifacts before signing.
 
 Host-only mount regression checks use synthetic Docker/OpenSSL executables and
 temporary source fixtures, without containers, builds or signing keys:
@@ -113,14 +93,13 @@ temporary source fixtures, without containers, builds or signing keys:
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_x2000_mounts.py -v
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests \
   -p test_x2000_fre3nderscreen_development.py -k LocalScreenSource -v
-# From the sibling fre3nder-apps repository, with both changes present:
+# From the sibling fre3nder-apps repository:
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s apps/octoapp/tests -p test_native_mounts.py -v
 ```
 
 ## Complete X2000 build
 
 ```sh
-scripts/generate-ota-keypair  # once per build environment
 scripts/build-x2000
 ```
 
@@ -271,11 +250,9 @@ remains available for development builds with serial zero.
 
 ### Fre3nderScreen release inputs
 
-`configs/x2000/sources.json` pins Screen 2026.4.a at
-`e5bce78a75c200d22ac633c499023cfcfc74eb7a` and its submodules.
-Fre3nderScreen uses LVGL 9.6.0 with integrated fbdev/evdev/SDL drivers,
-libhv 1.3.4 and spdlog 1.17.0. The app recipe produces
-`fre3nderscreen-2026.4.a-fre3nder.1-x2000.fre3app` with release serial 4.
+The [source manifest](../configs/x2000/sources.json) pins the Screen release,
+source commit and submodules. The [app recipe](https://github.com/ElHanko/fre3nder-apps/tree/main/apps/fre3nderscreen)
+sets the matching package version and release serial.
 
 Verify the official publisher, package version, serial, display API and signed
 source/submodule/ABI manifest. Compare the package with the staged Factory seed.
@@ -407,6 +384,14 @@ Release builds use the `qualified` image verified against the exact size and
 SHA-256 in `configs/x2000/f005-mcu-release.json`. The `--f005-build` option
 requires `--develop` and a RootFS build scope.
 
+To qualify a candidate, compare its resolved configuration, ARM compiler,
+executable code and identify dictionary with the documented hardware-tested
+baseline. Reuse hardware evidence for behavior shown to be equivalent and
+test any functional changes. Follow the
+[F005 transition procedure](f005-mcu-switching.md) and confirm the exact MCU
+identity and Klipper readiness after the transition. Record the qualified
+image's runtime version, size and SHA-256 in the release record.
+
 With `--develop`, `scripts/build-x2000` selects the validated `candidate` from
 `local/production/artifacts/f005/candidate/`. A missing, stale, or damaged
 candidate triggers `scripts/build-f005` after toolchain preparation. The
@@ -451,11 +436,9 @@ Kernel tag and release are derived from `kernel.kernel_version` and
 `kernel.source.commit`. The ordered patch paths and SHA256 digests come from
 `kernel.patch_series.patches`. Productive X2000 patch filenames must use
 `NNNN-x2000-<component>.patch`, with a functional component name independent
-of source provenance and kernel version. Historical qualification retains its
-recorded versions.
+of source provenance and kernel version.
 Buildroot's annotated release tag is derived from `buildroot.version` and
-must dereference to `buildroot.commit`. This centralization changes no source
-version, commit, patch content, or expected source tree.
+must dereference to `buildroot.commit`.
 
 The F3 kernel bootlogo uses the existing Ingenic `CONFIG_TRUE_COLOR_LOGO_FILE`
 path and `scripts/pic2logo`. The manifest's board-integration patch replaces
@@ -463,10 +446,8 @@ path and `scripts/pic2logo`. The manifest's board-integration patch replaces
 RGB image; `kernel-fre3nder.defconfig` selects a black logo background. The
 binary replacement is covered by the ordered patch checksum and result-tree
 checks. The original portrait artwork, preparation command and asset hashes
-are retained in [assets/bootlogo](../assets/bootlogo/README.md). FFmpeg is used
-only when regenerating the patch-carried asset, not during normal builds.
-The replacement has passed offline checks; no new kernel build or hardware
-qualification has been performed for it.
+are retained in [assets/bootlogo](../assets/bootlogo/README.md). Regenerating
+the patch-carried asset requires FFmpeg.
 
 ## Common failures and next steps
 

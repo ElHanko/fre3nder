@@ -57,10 +57,8 @@ slot contains. Do not select a slot solely from its name. The
    The supported MCU identities and proven transition legs are in
    [F005 switching](f005-mcu-switching.md).
 4. Activate and verify the intended Stock host and matching Stock MCU through
-   the concrete operator-approved sequence. Require Stock Klipper to reach
-   `Printer is ready`. A host boot alone does not prove a usable Stock printer:
-   the historical Mainline-MCU/Stock-host mismatch produced
-   `read_swap_prtouch` and a Stock error.
+   the concrete operator-approved sequence. Require the exact Stock MCU identity
+   and Stock Klipper to reach `Printer is ready`.
 
 If SYS and HOME were moved to eMMC, p9 and p10 contain Fre3nder data.
 Inactive-slot staging leaves both partitions in place. Use the preserved
@@ -68,11 +66,9 @@ Stock writable-partition material from before the migration when planning
 the return. A complete return from this storage layout requires validation
 of the Stock writable state as well as the host and MCU.
 
-The software-only Fre3nder-to-Stock host handoff still **REQUIRES
-QUALIFICATION**. A manual power-cycle return reached Stock `Printer is ready`
-twice on the reference system. The project has no single qualified public
-command that performs the entire Stock return, including the MCU and host
-transition. Do not treat Stock staging or a selector change as that command.
+The tested reference return used a manual power cycle. Plan Stock staging,
+MCU coordination and host activation as separate steps. The software-only
+handoff is unverified.
 
 ## If normal Linux cannot boot
 
@@ -100,8 +96,6 @@ data, and unresolved selector risk are preserved in the
 [recovery evidence record](../research/docs/recovery-current-state.md).
 The [Phase-1 recovery validation record](../research/docs/recovery-validation-plan.md)
 contains the vendor procedure reference and the non-writing USB entry test.
-The project's private Linux RAM-only recovery client stopped before Stage 2
-and is **not** an established restore path.
 
 ## After recovery
 

@@ -90,7 +90,7 @@ runtime consumers
         +--> backup
         +--> reset
         +--> diagnostics
-        `--> future UI
+        `--> Management API
 ```
 
 Changing the physical implementation of `SYS` or `HOME` must not require
@@ -154,93 +154,24 @@ ota:kernel2  -> B
 The selector is changed only after all required inactive-slot artifacts have
 been written and verified.
 
-## Transition to true Fre3nder A/B
+## Updating the inactive slot
 
-For the initial OTA development state, the expected platform state is
-conceptually:
-
-```text
-A = Creality Stock
-B = current Fre3nder
-```
-
-The first successful Fre3nder A/B OTA intentionally replaces the inactive Stock
-side:
-
-```text
-before:
-
-A = Stock
-B = Fre3nder old       <- active
-
-
-during update:
-
-A = Fre3nder new       <- being written
-B = Fre3nder old       <- remains active
-
-
-after activation:
-
-A = Fre3nder new       <- active
-B = Fre3nder old       <- fallback
-```
-
-From that point onward both host slots may contain Fre3nder releases.
-
-Stock is therefore not permanently reserved as a fallback slot.
-
-The normal update sequence subsequently alternates between A and B.
-
-Example:
-
-```text
-A = Fre3nder current
-B = Fre3nder previous
-```
-
-followed by:
-
-```text
-A = Fre3nder current
-B = Fre3nder next
-```
-
-and activation of B only after successful write verification.
+OTA writes the inactive slot even when it still contains Stock. After
+activation, the previous Kernel and RootFS remain in their slot. Follow
+[recovery](recovery.md) to return to Stock from the preserved material.
 
 ## Single OTA core
 
-There must be one implementation of OTA behavior.
-
-Interfaces are clients of that implementation.
-
-Planned interfaces are:
-
-```text
-initial:
-    SSH / CLI
-
-later:
-    Moonraker / Fluidd
-    local display
-```
-
-The web UI and display must not reimplement slot selection, package
-validation, persistence handling, activation, or backup internals.
-
-OTA frontends consume the OTA core. Backup frontends consume the standalone
-backup core. A frontend may expose both capabilities without duplicating their
-platform logic.
+The CLI and Management API call the same OTA core. Maintenance Web and
+Fre3nderScreen use the Management API. The OTA core handles slot selection,
+package verification and activation. The [backup core](backup.md) provides
+backup selection, archive creation and verification.
 
 ### Core/frontend contract
 
-The first implementation separates OTA behavior from its CLI presentation:
-
-    /usr/libexec/fre3nder/ota-core
-        OTA verification, discovery, validation, and planning
-
-    /usr/bin/fre3nder
-        common human-facing CLI frontend; OTA namespace: `fre3nder ota`
+`/usr/libexec/fre3nder/ota-core` handles verification, discovery, validation
+and planning. `/usr/bin/fre3nder` exposes those operations through
+`fre3nder ota`.
 
 The OTA core owns OTA decisions and OTA platform knowledge. Frontends
 must not independently implement package verification, A/B slot mapping,
@@ -253,10 +184,6 @@ archive creation, and archive verification.
 The OTA namespace of the common CLI frontend is deliberately limited to
 invoking the OTA core, validating the returned protocol response, and
 presenting that state to a human operator.
-
-Future Fre3nderScreen and Moonraker/web integrations must consume the same logical
-core operations and state rather than parsing CLI text or reimplementing OTA
-behavior.
 
 The current core/frontend transport is a local process invocation. The core
 writes exactly one JSON response to standard output and uses its process exit
@@ -272,9 +199,7 @@ Successful responses additionally carry structured operation-specific state.
 Failed responses carry an error description intended for presentation by the
 calling frontend.
 
-The initial internal API version is:
-
-    api_version = 1
+The internal API uses `api_version = 1`.
 
 The implemented operations are currently:
 
@@ -359,10 +284,8 @@ partlabel infrastructure must resolve the expected labels to those devices.
 Both inactive targets must also be unmounted and large enough for their signed
 payloads.
 
-The initial write order is:
-
-    rootfs.squashfs -> inactive RootFS
-    kernel.uImage   -> inactive kernel
+The write step sends `rootfs.squashfs` to the inactive RootFS partition first,
+then `kernel.uImage` to its kernel partition.
 
 Each payload is streamed directly from the verified OTA package and the target
 is synchronized before continuing. The source stream is checked against the
@@ -504,28 +427,12 @@ On success the current release is recorded persistently as:
 
 Only then is the transient activation record removed.
 
-A failed post-boot validation leaves the activation record intact and does not
-replace the previous known-good record. This preserves the information needed
-for recovery and later rollback handling.
-
-The initial post-boot implementation does not yet provide automatic rollback
-when the target kernel or RootFS fails before userspace becomes reachable.
-A boot-attempt or bootloader-level rollback mechanism is still required before
-that failure class can be called automatically recoverable.
-
-The inactive-slot write path is covered offline using regular files as simulated
-partition targets. This does not qualify physical writes to the reference X2000
-system; real block-device execution remains a separate hardware-controlled
-validation step.
+A failed post-boot validation preserves the activation record and the previous
+known-good record. A target that fails before userspace starts requires
+[manual recovery](recovery.md#if-normal-linux-cannot-boot).
 
 Human-readable strings such as the CLI reports are not part of the core API
 and must not be consumed by another frontend.
-
-The process transport is an implementation detail rather than a requirement
-that the core remain a short-lived command forever. A later privileged OTA
-service may expose the same logical operations and response model when
-long-running update execution, progress reporting, or mutual exclusion require
-it.
 
 Incompatible changes to the structured interface require an API version change.
 Compatible additions may extend operation-specific response objects without
@@ -533,19 +440,8 @@ moving OTA decisions into a frontend.
 
 ## Update sources
 
-The initial OTA architecture supports local release packages.
-
-Required source classes are:
-
-```text
-uploaded / locally staged file
-USB removable storage
-```
-
-Network-based release discovery or direct Internet download may be added later
-but is not required for the first OTA implementation.
-
-The source of the package must not change installation semantics.
+Select a signed package from local staging or supported removable USB storage.
+Uploaded and USB packages follow the same verification and installation flow.
 
 ## Release package verification
 
@@ -690,10 +586,6 @@ files.
 
 The RootFS includes the OpenSSL command-line utility for Ed25519 verification;
 Python handles TAR structure, JSON metadata, size checks, and streaming SHA-256.
-
-The v1 format deliberately does not introduce a general-purpose update
-framework or certificate infrastructure. Future key rotation may extend the
-trust policy without replacing the package container.
 
 Verification must complete before destructive platform writes begin.
 
@@ -945,30 +837,12 @@ outside that area and remain preserved.
 
 The new release consumes the same logical `HOME` role after activation.
 
-Any required future user-data schema migration must be designed explicitly. It
-must not be introduced implicitly through physical storage assumptions.
-
 ## Rollback model
 
-The inactive previous Fre3nder slot is the platform fallback after successful
-activation of a new release.
-
-The architecture requires a defined distinction between:
-
-```text
-candidate slot
-known-good slot
-```
-
-A final OTA implementation must define how a newly selected slot becomes
-known-good and how boot failure returns to the previous usable slot.
-
-The exact boot-attempt and automatic rollback mechanism is still an
-implementation decision and must be resolved before automatic A/B rollback can
-be considered qualified.
-
-The current external Ingenic recovery path remains an independent recovery
-boundary and does not replace the normal A/B rollback requirement.
+After activation, the previous Fre3nder slot remains available for manual
+fallback. Fre3nder marks the selected slot known-good after
+[post-boot validation](#post-boot-validation-and-known-good-state). For a
+failed boot, follow [recovery](recovery.md).
 
 ## Stock restoration
 
@@ -1013,7 +887,7 @@ has intentionally returned control to Stock firmware.
 
 ## Storage outside the OTA target
 
-The initial OTA implementation owns only the selected inactive A/B system
+OTA owns only the selected inactive A/B system
 target, the required boot-selection state, and the logical `SYS` and `HOME`
 operations defined in this document.
 
@@ -1041,8 +915,7 @@ Such a transition must be visible as part of the requested Stock restoration,
 must use the separately defined F005 transition contract, and must not be hidden
 inside an otherwise ordinary Fre3nder update.
 
-The complete coordinated Fre3nder-host/F005-to-Stock-host/F005 path requires
-qualification as part of the Stock restoration workflow.
+See [return to Stock](recovery.md) for the available restoration paths.
 
 ## Installer boundary
 
@@ -1053,24 +926,6 @@ and F005 firmware changes belong to their own workflows.
 
 ## Qualification boundary
 
-The design intentionally separates offline implementation from hardware
-authorization.
-
-Implementation may first establish offline:
-
-* package parsing and validation;
-* version/model checks;
-* A/B target selection;
-* logical `SYS`/`HOME` resolution;
-* backup orchestration;
-* write plans;
-* readback verification logic;
-* activation-state logic;
-* fixture-based interrupted-update behavior.
-
-Actual writes to p1, p3-p8, filesystem changes, Stock restoration, F005
-transitions, and destructive recovery remain subject to the RED-ZONE rules and
-explicit operator authorization in `AGENTS.md`.
-
-No OTA implementation is hardware-qualified merely because its offline tests
-pass.
+Hardware qualification applies to the tested artifact and storage backend.
+Follow [installation preflight](installation.md#before-staging) and
+[`AGENTS.md`](../AGENTS.md) before writing to the printer.

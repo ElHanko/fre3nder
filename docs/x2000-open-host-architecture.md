@@ -2,15 +2,9 @@
 
 ## Decision
 
-Phase 3 established **Fre3nder B as a complete open X2000 host** while
-preserving Stock A as the initial vendor fallback. The target is an embedded
-appliance, not a general-purpose Linux distribution.
-
-The current update architecture transitions from that development arrangement
-to true Fre3nder A/B operation: Slot A and Slot B are equivalent Fre3nder host
-slots, and updates are staged into whichever slot is inactive. Stock restoration
-remains a documented recovery path rather than permanently reserving one A/B
-slot for the vendor system.
+Fre3nder runs on the X2000 as an embedded printer host. Slots A and B can both
+boot Fre3nder, and updates are staged in the inactive slot. The
+[recovery guide](recovery.md) covers restoring Stock from the preserved material.
 
 ```text
 X2000 BootROM / stock-compatible lower boot boundary
@@ -37,31 +31,16 @@ needed printer-facing functions to have open replacements.
 
 ## Current qualification boundary
 
-The official-Linux-stable host baseline was qualified on the investigated
-reference system for boot, network, and SSH. Earlier reference-device
-qualification of the F005 print, persistence, Moonraker, web UI,
-GuppyScreen, display/touch, camera, and ADXL paths remains scoped to the
-artifacts and runs documented in their subject records; it is not
-automatically a rerun on every later kernel. The exact current source and
-patch identities are in
-[`configs/x2000/sources.json`](../configs/x2000/sources.json). The dated
-status table is preserved in
-[roadmap history](../research/docs/roadmap-history.md#preserved-x2000-architecture-status-and-phase-3-sequence).
+The [source manifest](../configs/x2000/sources.json) records the Kernel and
+patch pins. See the [hardware contract](x2000-hardware-contract.md) for the
+supported reference system and [research](../research/README.md) for tested
+artifacts.
 
 ## Stock and Fre3nder MCU mode switching
 
-The original transition used Stock in Slot A and Fre3nder in Slot B. Current
-Fre3nder A/B operation may put Fre3nder in either slot. The selector patterns
-`STOCK_A` and `DEVELOP_B` identify byte values, not slot payloads.
-
-The F005 itself is not A/B; its single active application must match the host
-mode that is being booted. Where Stock is retained, a Fre3nder release must
-not require a Fre3nder modification or hook in the Stock host. Fre3nder owns
-a qualified passive-UART Klippy/runtime leg, exact Stock-MCU ->
-Fre3nder-MCU transition, and bootloader-release leg; the preferred Stock-owned
-return path and complete coordinated host roundtrip remain **REQUIRES
-QUALIFICATION**. The evidence and boundaries are specified in
-[`f005-mcu-switching.md`](f005-mcu-switching.md).
+The F005 has one firmware application shared by both host slots. Its firmware
+must match the operating system selected at boot. Use [F005 switching](f005-mcu-switching.md)
+and [recovery](recovery.md) to coordinate host and MCU changes.
 
 ## Persistence ownership boundary
 
@@ -82,11 +61,8 @@ host identity under `.fre3nder/ssh`. Moonraker code and pure-Python dependencies
 are installed from the signed system app into the Package-Core-managed runtime;
 its printer-facing userdata remains in `printer_data`.
 
-Existing persistent `printer.cfg` files do not receive later RootFS default
-sections automatically. The reference-system Host-MCU/ADXL qualification
-merged those sections manually; see
-[F005 hardware validation](../research/docs/f005-hardware-validation.md#2026-09-11-host-mcuadxl-source-integration).
-Automatic configuration migration remains a separate product decision.
+Merge required sections from the [reference configuration](configuration.md#configure-the-printer)
+into an existing `printer.cfg` when needed.
 
 ## Provisioning and administrative access
 
@@ -136,19 +112,5 @@ The open image must not, without an explicit separately authorized need:
 - infer a complete Stock return or factory-identity preservation from bounded
   recovery and selector checks.
 
-On the investigated reference system, the external USB/RAM-U-Boot path was
-qualified for a bounded p1 selector roundtrip, and manual power-cycle return
-reached Stock `Printer is ready` twice. The complete software-only
-Fre3nder-to-Stock handoff still requires qualification; the vendor Cloner
-restore remains execution-unverified. See [recovery](recovery.md) and its
-[reference-system evidence](../research/docs/recovery-current-state.md).
-
-The current Fre3nder A/B update design uses the existing kernel and RootFS slot
-pairs. The remaining stock loader, factory-data, and storage boundaries are
-specified in [storage layout](storage-layout.md) and
-[OTA architecture](ota.md). The original Phase-3.1 decision that deferred
-storage ownership is preserved in [roadmap history](../research/docs/roadmap-history.md).
-
-## Historical bring-up
-
-The Phase-3 status table and completed-step sequence are preserved in [roadmap history](../research/docs/roadmap-history.md#preserved-x2000-architecture-status-and-phase-3-sequence). The [current roadmap](roadmap.md) lists open work.
+See [storage layout](storage-layout.md) for protected storage and
+[recovery](recovery.md) for supported recovery operations and their limits.

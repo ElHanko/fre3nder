@@ -78,11 +78,11 @@ consumers and developers.
 
 ## Scope
 
-Backup is a standalone Fre3nder platform capability.
-
-It is not part of OTA, although OTA consumes it before platform writes.
-
-The dependency direction is:
+The backup core selects, archives and verifies the logical HOME and SYS
+roles from the active mounted runtime. Runtime USB supplies removable-storage
+availability and capabilities. The CLI exposes the user workflow, OTA calls
+the core before writing a slot, and Maintenance Web and Fre3nderScreen use
+the Management API.
 
 ```text
 runtime USB / storage
@@ -94,58 +94,6 @@ runtime USB / storage
         +--> OTA
         +--> Management API --> Maintenance Web / Fre3nderScreen
 ```
-
-The backup layer owns backup availability, target policy, selection
-validation, archive creation, and archive verification.
-
-It does not know about OTA packages, A/B slots, boot selectors, OTA
-transactions, activation, reboot, or known-good state.
-
-## Design principles
-
-Backup operates on logical Fre3nder storage roles rather than physical
-partition numbers.
-
-The initial roles are:
-
-```text
-HOME
-SYS
-```
-
-Backup reads only from the active mounted Fre3nder runtime.
-
-It does not mount or inspect persistence block devices directly.
-
-Frontends must not implement backup policy independently. They consume the
-backup core and may present its capabilities differently.
-
-The public CLI intentionally exposes a much smaller interface than the
-internal backup-core API.
-
-## Storage dependency
-
-Backup depends on the runtime storage layer for removable-storage state.
-
-Runtime USB determines whether a removable filesystem is present, writable,
-and suitable as a backup target.
-
-Backup consumes that state and decides which logical backup targets are
-available.
-
-The storage layer does not know about backup archives or backup roles.
-
-The dependency is therefore one-way:
-
-```text
-runtime USB / storage
-        |
-        v
-      backup
-```
-
-Backup must not reimplement device discovery, mounting, filesystem detection,
-or removable-storage lifecycle management.
 
 ## Logical backup roles
 
@@ -673,68 +621,7 @@ receipt lock, so status and discard remain available during verification.
 
 ## Failure behavior
 
-Backup operations fail closed.
-
-Examples include:
-
-* a requested target is not currently available;
-* a USB filesystem is not backup-capable;
-* the selected USB volume changes before execution;
-* a source cannot be read;
-* an archive cannot be written completely;
-* publication of the archive fails;
-* final archive metadata cannot be read;
-* size verification fails;
-* SHA-256 verification fails.
-
-A failed backup operation must not be reported as successful.
-
-The public CLI must not print `BACKUP: COMPLETE` after any execution or
-verification failure.
-
-## Qualification boundary
-
-The current automated fixtures cover:
-
-* archive creation;
-* filesystem-boundary handling;
-* symbolic-link handling;
-* HOME `.tmp/` and backup-directory exclusions;
-* download staging and permanent delivery;
-* reserve checks, ENOSPC, checksum and USB-change failures;
-* shared operation locking;
-* authenticated streaming, repeat and aborted downloads;
-* explicit discard and asynchronous job receipts;
-* Maintenance backup selection and error handling;
-* archive size and SHA-256 calculation;
-* archive verification;
-* rejection of modified archives;
-* backup offer policy;
-* backup selection validation;
-* runtime USB capability handling;
-* rejection when the selected USB identity changes;
-* installed-version handling;
-* public interactive backup creation;
-* public non-interactive backup creation;
-* mandatory verification before public CLI success;
-* failure of the public CLI when verification fails;
-* OTA integration regressions.
-
-These fixtures validate software behavior using controlled test environments.
-
-They do not by themselves constitute hardware qualification of every
-supported USB filesystem, USB storage device, storage failure mode, or
-power-loss scenario.
-
-The operator reports successful development-build and A/B-deployment validation
-on the reference Ender-3 V3 KE running Fre3nder `2026.5.a`, with the new
-Backup-Core present in the RootFS. SYS backups to HOME passed through the CLI,
-Maintenance Web and Fre3nderScreen. The browser-download path also passed:
-the downloaded TAR had the same SHA-256 as the archive on the printer, and
-discarding the temporary archive succeeded. The Screen package passed signature
-verification and installation, and its backup panel was tested on the physical
-touchscreen.
-
-HOME backups and USB destinations have not yet been hardware-qualified. The
-reported SYS results do not qualify those paths, every supported USB filesystem,
-or power-loss recovery.
+An unavailable target, a changed USB volume, an I/O failure or a verification
+mismatch stops the operation. Treat the archive as complete only after the
+frontend reports successful verification. The CLI reports this as
+`BACKUP: COMPLETE`.

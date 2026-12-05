@@ -10,11 +10,9 @@ X11, Wayland, first-boot download or standalone installer is required.
 Release source, submodules and licenses are recorded in
 [sources.json](../configs/x2000/sources.json) and
 [licensing and provenance](licensing-and-provenance.md#fre3nderscreen-application-artifact).
-Screen 2026.4.a is pinned to `e5bce78` and uses LVGL 9.6.0, libhv 1.3.4 and
+The pinned Screen source uses LVGL 9.6.0, libhv 1.3.4 and
 spdlog 1.17.0 with bundled fmt 12.1.0. LVGL's integrated drivers replace the
 removed `lv_drivers` dependency.
-A source pin or unchanged application source is not hardware qualification of
-a new release binary or signed package.
 
 ## Dedicated Fre3nder contract
 
@@ -163,18 +161,10 @@ in HOME and calibrate the actual panel through the app. The flat Screen schema
 and legacy-file initialization are described above; this repository does not
 promise compatibility for arbitrary JSON keys from the external application.
 
-Automatic boot startup, VT switching, touch, standby/wakeup and the optional
-local root shell have been exercised on the investigated reference system.
-Exact artifacts, dated results and untested failure scenarios are recorded in
-[display qualification](../research/docs/display-qualification.md#2026-10-11-linux-vt-integration-qualification).
-Missing local UI does not block SSH, Klipper, Moonraker or the web frontend.
-
-The reference Ender-3 V3 KE ran signed Screen package
-`2026.3-fre3nder.1` (source `c70c616`, serial 3) across repeated boots.
-The `2026.4.a` release package and automatic upgrade path still require
-separate build and printer validation.
-Earlier LVGL migration results and their exact artifact are recorded in
-[display qualification](../research/docs/display-qualification.md#2026-11-08-lvgl-96-migration).
+SSH, Klipper, Moonraker and the web frontend operate independently of local
+display selection. See [display diagnosis](#diagnosis) for startup checks and
+[reference qualification](../research/docs/display-qualification.md) for the
+tested configurations.
 
 ## Linux virtual terminals
 
@@ -192,60 +182,22 @@ software rotation.
 
 ### Boot output
 
-The kernel's existing Ingenic `fb_stage` logo path now carries the F3 artwork
-from [the versioned bootlogo source](../assets/bootlogo/README.md). The
-manifest's board-integration patch replaces the embedded PNG with an opaque
-480x272 image, prepared with a 90-degree counterclockwise rotation for the
-portrait-mounted display. The
-configured logo background is black. `scripts/pic2logo`, `pan_init_logo()` and
-`show_logo()` remain the existing build and display path. The intended sequence
-is F3 logo -> Fre3nderScreen on tty7. With no selected frontend or a handled
-startup failure, it is F3 logo -> tty1 diagnostics. No extra service or display
-delay is added. The operator confirmed logo retention through the visible boot
-and successful UI handoff on the investigated reference system. Automatic
-console fallbacks remain offline tested only.
+The kernel illuminates the backlight and displays the
+[F3 boot logo](../assets/bootlogo/README.md) until Fre3nderScreen draws its
+first frame or the display manager switches to the diagnostic console.
+Fre3nderScreen controls standby and wakeup during normal operation.
 
-The board Device Tree sets `default-on` for the PC22 `gpio-backlight` so the
-Linux driver enables the backlight during kernel initialization. This illuminates
-the early logo and the diagnostic console independently of Fre3nderScreen
-startup. Fre3nderScreen retains runtime backlight control, including standby
-and wakeup; S64's existing enable after successful app startup is unchanged.
-The operator confirmed a successful build and visible boot screen and tty1
-console on the investigated reference system; see
-[backlight qualification](../research/docs/display-qualification.md#kernel-backlight-boot-default-2026-10-11).
+The init sequence captures service startup output in `/run/fre3nder-boot.log`.
+tty1 displays the available kernel messages, this boot log and the display
+status. An active frontend keeps tty7 while tty1 is prepared in the
+background. When startup falls back to tty1, the display status gives the
+reason. See [graphics ownership](#graphics-ownership-and-terminal-handoff) for
+the case where a frontend cannot be stopped.
 
-After the persistent-root switch, `console services` runs rcS and captures output
-in `/run/fre3nder-boot.log`. Neither inittab nor `console prepare` writes to tty1
-before the frontend starts. The existing deferred takeover therefore leaves the
-kernel logo in place until Fre3nderScreen draws its first frame. After the app
-service confirms that frame and S64 confirms VT ownership, `console background`
-binds fbcon and sets text rotation without switching away from the UI.
-
-Missing selection, degraded persistent root, invalid selection, missing required
-devices and handled startup/readiness failures make S64 call `console boot`.
-It activates tty1 and replays available `dmesg`, the boot log so far and the
-display status. The log includes the startup error or fallback reason. Other
-services continue. When rcS returns, `console services` replays its complete log
-to the inherited serial console, and fills tty1 with kernel and service
-diagnostics in the background if the UI is active. Otherwise it activates tty1,
-also covering a missing display init script, except when a failed frontend stop
-requires retaining VT ownership as described below. There is no permanent log
-follower.
-
-BusyBox prints its own `askfirst` prompt before invoking the shell helper.
-It starts this action after `sysinit` finishes, when fbcon is already rotated;
-on successful startup the prompt stays on background tty1. Ctrl+Alt+F1 exposes
-the diagnostics and prompt, and Ctrl+Alt+F7 returns to the running UI. Shell
-authorization remains unchanged. The operator confirmed the normal boot handoff,
-manual VT switching and retained tty1 boot messages on the investigated reference
-system; failure/degraded-root paths and repeated-boot reliability remain
-unqualified on hardware. See [qualification results and boundaries](../research/docs/display-qualification.md#logo-retention-and-demand-driven-console).
-
-Early kernel output still uses the existing serial console
-(`console=ttyS4,115200n8`). tty1 shows a later replay, not continuous kernel
-output or private application logs. Overwritten ring-buffer entries cannot be
-recovered. Missing tty1/fbcon produces a diagnostic without gating the other
-printer services.
+Early kernel output uses the serial console (`console=ttyS4,115200n8`).
+tty1 shows a replay of the available boot messages and the BusyBox
+`askfirst` prompt. Use the [display diagnostics](#diagnosis) for app logs
+and service state.
 
 ### Optional passwordless local root shell
 

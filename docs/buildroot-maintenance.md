@@ -29,25 +29,22 @@ Dropbear, and the linux-firmware license path. Toolchain completion still
 requires the exact package stamps, compiler/linker identities, MIPS ABI,
 wrapper flags, glibc identity, and the libstdc++ filename derived from the
 expected GCC source's libtool version. The v2 toolchain fingerprint includes the
-Buildroot commit and release, architecture defconfig, and all three productive
-Buildroot patches: XBurst II, Klipper Python dependencies, and version marker.
+Buildroot commit and release, architecture defconfig and the ordered patches
+applied to the Buildroot source.
 
 Patch [`0003-fre3nder-version.patch`](../patches/buildroot/0003-fre3nder-version.patch)
 changes the Git dirty suffix in `setlocalversion` to `-fre3nder`. Before any
 Buildroot configuration, the builder compares tracked source contents against
-the exact pinned upstream plus the three ordered patches, using a temporary Git
+the exact pinned upstream plus the ordered patches, using a temporary Git
 index. Additional tracked edits, including edits within patched files, and
 unignored untracked sources fail; the real index is unchanged and ignored build
 outputs are excluded. Unchanged upstream retains its ordinary release identity.
 
-The resulting `BR2_VERSION_FULL` is `2025.02.19-fre3nder`. Buildroot passes it to
-GCC's `--with-pkgversion` and its configuration headers. This requires a one-time
-toolchain rebuild through the normal pipeline: the old `-dirty` compiler fails
-the new identity contract, even with a matching marker or legacy-adoption
-qualification. Existing caches are left intact until the next authorized build
-handles the mismatch through its regular cache-miss path. GCC 13.4.0, binutils
-2.43.1, glibc, target ABI, XBurst workaround and separate kernel flags do not
-change; built binary identities and dependent artifact hashes will change.
+The resulting `BR2_VERSION_FULL` combines the pinned release with the
+`-fre3nder` suffix. Buildroot passes it to GCC's `--with-pkgversion` and its
+configuration headers. A compiler from a different Buildroot pin or with the
+old `-dirty` suffix fails this identity check and the toolchain is rebuilt
+through the normal cache-miss path.
 
 The `userspace_toolchain` and `kernel_toolchain` records in `sources.json`
 preserve the qualified Buildroot 2025.02.18 reference. They do not select
@@ -95,6 +92,12 @@ without changing the Buildroot release. Its source URLs and archive hashes
 come from the [greenlet 3.5.6](https://pypi.org/pypi/greenlet/3.5.6/json) and
 [cffi 2.1.1](https://pypi.org/pypi/cffi/2.1.1/json) PyPI records; license-file
 hashes were checked against those archives. CFFI 2.1.1 declares MIT-0.
+
+The [Python security patch](../patches/buildroot/0004-python-package-security.patch)
+pins Tornado 6.5.8, urllib3 2.8.0 and pyasn1 0.6.5 in the existing Buildroot
+recipes. Tornado 6.5.8 is within the pinned Moonraker requirements. Buildroot
+applies the [Pillow patches](../patches/python-pillow/11.1.0/) to its 11.1.0
+package. OctoApp stages Pillow from the same Buildroot target.
 
 ## Routine 2025.02.x update
 

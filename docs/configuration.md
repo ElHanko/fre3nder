@@ -62,14 +62,6 @@ filament never resumes automatically. The normal workflow is:
 
 `PAUSE` → change filament (`UNLOAD` / `LOAD`) → optional `PURGE` → `RESUME`.
 
-The operator reported successful reference-hardware tests of pause/park, normal
-resume, the 300-second heater/motor shutdown, retained print state, recovery
-homing, reheating and warm Z remeasurement, mesh/reference restoration, and
-completion of a Benchy. Those recovery tests used the former front point,
-nozzle X10/Y-12 (BLTouch X10/Y15). A visible seam at the restart is accepted
-for this development state. **The new rear point and simplified macro workflow
-still require hardware validation; the front-point result does not qualify them.**
-
 The RootFS stages the project-owned `fre3nder_filament_recovery.py` as a
 Klipper extra; it does not patch Klipper core. For an existing installation,
 manually merge the macro sections, `[fre3nder_filament_recovery]`,
@@ -219,13 +211,10 @@ retain it. Inspect and diagnose explicitly with `RECOVER_HOMING`, or use
 without an active captured pause is rejected; repeated presses after a print
 has resumed do not restore a discarded snapshot or start another homing cycle.
 
-There is no fixed 50-mm recovery-clearance requirement. `PAUSE` still requests
-its configured lift (default 50 mm), capped by Z maximum. Software requires a
-recorded raised park with at least the existing `min_lift` (default 2 mm) and
-a return height above the newly probed position. These are commanded-coordinate
-checks, **not a measurement of actual clearance after motor release**. A partial
-lift may be usable only when the actual complete path is clear. A refused or
-insufficient park blocks recovery.
+`PAUSE` requests its configured lift (default 50 mm), capped by Z maximum.
+Recovery requires a recorded lift of at least `min_lift` (default 2 mm) and a
+return height above the newly probed position. Check physical clearance after
+motor release even when these coordinate checks pass.
 
 ### Recovery point and validation boundary
 
@@ -239,23 +228,16 @@ travel_speed: 20
 ```
 
 `home_xy_position` specifies the **nozzle** position. With the reference
-BLTouch X0/Y+27 offsets, nozzle X10/Y178 puts the probe at **X10/Y205, rear
-left on the plate**, bringing the bed far forward. This candidate **has not
-been validated on hardware**. Validate its physical reach, bed/gantry sweep, probe
-contact, repeatability after reheating, and return path before relying on it.
-Adapt the position for modified printers and requalify it. The previously
-tested front point can be configured as `10, -12`; neither point is guaranteed
-clear for every printed object.
+BLTouch X0/Y+27 offsets, nozzle X10/Y178 places the probe at **X10/Y205,
+rear left on the plate**, with the bed far forward.
 
-**Automatic recovery is disabled by default**, even though the candidate passes
-software geometry checks. Enable `automatic_recovery: True` in the installed
-configuration only after hardware validation of the selected point, the complete
-homing/bed/return paths and warm Z/mesh restoration. Reset it to `False` when
-changing the point or modifying the machine until that setup is requalified.
-Without this qualification, an ordinary `RESUME` after reference loss refuses
-before any homing or return movement; it explains that automatic recovery is
-disabled pending hardware validation. Ordinary pauses with valid references
-continue to work.
+**Automatic recovery is disabled by default.** Enable it only after
+checking the selected position on the actual printer. Validate the full
+bed and gantry travel, probe contact, warm Z/mesh restoration and return path.
+Reset `automatic_recovery` to `False` after changing the position or modifying
+the machine until the new setup is validated. With recovery disabled,
+`RESUME` after reference loss stops before homing or return movement.
+Ordinary pauses with a valid reference continue to work.
 
 `RECOVER_HOMING` remains separately callable for deliberate, supervised
 hardware qualification and diagnosis. It can run while automatic recovery is
@@ -265,12 +247,9 @@ print paused and requests the same inspection before a later `RESUME`. Calling
 it is not itself evidence of hardware qualification and is not part of the
 normal user workflow.
 
-The software checks both nozzle coordinates against the configured axis limits
-and the offset-adjusted BLTouch point against the saved measured mesh rectangle
-(reference X5–215/Y10–215). The old front-only `y < 0` restriction is replaced
-by the full Y-axis bounds. These checks permit the rear candidate without
-removing the mesh, probe-offset, finite-coordinate or X-axis checks. They do
-not establish that the probe is physically on unobstructed bed.
+The software checks the nozzle coordinates against the configured axis limits
+and the offset-adjusted BLTouch point against the saved mesh rectangle
+(reference X5–215/Y10–215). Inspect the actual probe point for obstructions.
 
 Normal `G28` and `safe_z_home` are unchanged. Recovery invokes the pinned
 upstream native homing handler for each axis to avoid the ordinary unreferenced
@@ -288,35 +267,13 @@ job and its original homing/thermal frame; retaining identical data does not
 prove unchanged physical geometry. A Klippy restart, reboot or power loss
 removes the in-memory recovery state.
 
-For this reference, `probe_finalize()` stores already calibrated `bed_z` values
-in the original raw homing frame because no `zero_reference_position` is set.
-Let `M` be the saved interpolated mesh and `R` the **probe** position at the
-edge. After real warm edge homing, the coordinate conversion is:
-
-```text
-delta = M(R.x, R.y)
-original_raw_Z = edge_homed_raw_Z + delta
-```
-
-Native probe homing has already accounted for BLTouch `z_offset`; it is not
-subtracted again. The implementation calls upstream `ZMesh.calc_z()` on the
-original interpolated table. It does not use the nearest 5x5 cell or assume
-that the centre sample is the normal reference: mesh rows are Y10, 61.25,
-112.5, 163.75 and 215, whereas the normal probe home is at Y110. Subtracting
-`M(110,110)` would incorrectly shift the retained raw frame whenever the
-interpolated value there is nonzero. A zero-normalized mesh has lost the raw
-constant needed here and is deliberately unsupported.
-
-Mesh compensation is disabled during raw homing. The native Z coordinate is
-translated only after actual probing, then the original mesh/fade is restored
-for motion. Neither `SET_GCODE_OFFSET Z` nor `PAUSE_STATE` is changed, avoiding
-double compensation. This follows the pinned upstream
-[`probe_finalize`/`ZMesh`](https://github.com/Klipper3d/klipper/blob/7bc4d09465d31cd30fc0822e8d0abe02cc8c547f/klippy/extras/bed_mesh.py),
-[`ProbeResult`](https://github.com/Klipper3d/klipper/blob/7bc4d09465d31cd30fc0822e8d0abe02cc8c547f/klippy/extras/manual_probe.py)
-and [native homing](https://github.com/Klipper3d/klipper/blob/7bc4d09465d31cd30fc0822e8d0abe02cc8c547f/klippy/extras/homing.py)
-semantics. Interpolation is still an approximation. Reheating does not prove
-that the bed, probe offset, gantry or part returned to its original geometry;
-measure that repeatability during hardware qualification.
+Recovery uses the saved interpolated mesh at the warm probe point to restore
+the original Z reference, then reenables the saved mesh and fade settings.
+For the implementation, see the [Klipper extra](../configs/klipper-f005/fre3nder_filament_recovery.py)
+and the upstream references for
+[`probe_finalize`/`ZMesh`](https://github.com/Klipper3d/klipper/blob/c9559fa04ec6b11fb1a9a1610903546319fcf310/klippy/extras/bed_mesh.py),
+[`ProbeResult`](https://github.com/Klipper3d/klipper/blob/c9559fa04ec6b11fb1a9a1610903546319fcf310/klippy/extras/manual_probe.py)
+and [native homing](https://github.com/Klipper3d/klipper/blob/c9559fa04ec6b11fb1a9a1610903546319fcf310/klippy/extras/homing.py).
 
 ## Configure services and access
 

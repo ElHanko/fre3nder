@@ -15,10 +15,9 @@ release RootFS requires `release_serial >= 1`. A development RootFS also accepts
 a signed `release_serial = 0` test package. The host wrapper verifies the seed
 against the immutable official public key before RootFS assembly.
 
-RootFS post-build copies the whole verified seed into
-`/usr/share/fre3nder/system-apps/`. The old RootFS Moonraker checkout/venv are
-removed, even from reused target trees. The generic `S58fre3nder-system-apps`
-reconciler installs or upgrades the signed package after recovery.
+RootFS post-build copies the verified seed into
+`/usr/share/fre3nder/system-apps/`. At boot, `S58fre3nder-system-apps`
+installs or upgrades the signed package after restoring installed apps.
 
 ## Boot and service
 
@@ -40,11 +39,9 @@ Moonraker's persistent config/logs/database/G-code remain at
 The app service provides no on-device pip/Git updater. Moonraker's own upstream
 `update_manager` must not modify the read-only signed application runtime.
 
-## Qualification and compatibility
+## Recipe compatibility
 
-The operator reports successful deployment of the migrated Kernel and RootFS
-on the X2000 reference system: Klipper and Moonraker report `active`, and
-Package-Core confirms Moonraker as a running official system app. This is
-evidence for that source/dependency/platform combination. Future recipe
-updates must remain compatible with the Python and native dependencies
-supplied by the platform.
+Match the recipe's Python and native dependencies to those supplied by
+Buildroot. Check `fre3nder app status moonraker` after installing the seed
+and use [service diagnosis](troubleshooting.md#klipper-or-moonraker-is-unavailable)
+if Moonraker fails to start.

@@ -1,23 +1,19 @@
 # Installing and updating Fre3nder
 
-This is the current expert, host-side A/B deployment procedure. A guided
-Stock-to-Fre3nder consumer installer is still [planned](roadmap.md). The
-commands below describe the existing tools; a successful offline build or
-preflight does not authorize a printer write. Persistent staging, selector
-changes, and reboots require a separately authorized concrete operation under
-[`AGENTS.md`](../AGENTS.md).
+Use this host-side A/B procedure to install Fre3nder from Stock or deploy a
+Fre3nder build. Persistent staging, selector changes, and reboots require
+authorization for the concrete operation under [`AGENTS.md`](../AGENTS.md).
 
 For a first installation from the documented Stock A reference state, prepare
 the [USB persistence and provisioning stick](first-install-storage.md). Run
 `scripts/deploy-x2000 <printer-host> --from-stock` for the read-only preflight.
 The authorized `--from-stock --write` operation stages the verified Kernel and
 RootFS on inactive slot B, activates it and checks the first Fre3nder boot.
-Stock's writable partitions p9 and p10 are retained at this stage.
+This procedure retains Stock's writable partitions p9 and p10.
 
-Existing USB installations with unsuffixed persistence labels need the
-[new USB labels](first-install-storage.md#relabel-an-existing-usb-stick)
-when booting a 2026.5 RootFS. Coordinate relabeling with activation of that
-RootFS because the older boot code uses the previous labels.
+When upgrading a USB installation with unsuffixed persistence labels,
+[relabel the USB stick](first-install-storage.md#relabel-an-existing-usb-stick)
+to match the new RootFS. Coordinate relabeling with activation of that RootFS.
 
 For an existing Fre3nder installation, use the standard deployment flow below
 or the [platform update workflow](updates.md). Normal deployment requires
@@ -291,12 +287,3 @@ An authorized `--stock --write` stages and verifies p5/p7 only. It does **not**
 activate Stock, reboot, restore p9/p10, or switch the F005 MCU. Those are
 separate steps in the [recovery decision path](recovery.md). Stock staging
 cannot be combined with component selection or `--develop`.
-
-## Qualification scope
-
-The historical 2026-08-30 RootFS-only and full p6/p8 installation results,
-including exact build IDs, byte counts, hashes, readback checks, and subsequent
-runtime observations, are preserved in
-[F005 reference hardware validation](../research/docs/f005-hardware-validation.md#2026-08-30-current-main-rootfs-installation-qualification).
-Those results apply to the investigated reference system and historical
-artifacts. They do not qualify a new artifact or a complete Stock return.

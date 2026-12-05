@@ -20,12 +20,6 @@ RootFS. It builds one when the existing candidate is missing or invalid.
 `--f005-build` forces a rebuild. Release RootFS builds use the exact qualified
 image from the release record. See [F005 build inputs](build.md#f005-mcu-candidate).
 
-On the 2026.6.a reference development build, `--develop` alone selected the
-qualified target `?-20260830_120730-cde6ec7a76a4`. The installed MCU reported
-`fre3nder-f005-2026.6.a-0-g8248ba66`. The exact identity check reported
-`unknown-mcu` despite matching UART and MCU constants. Klipper stayed stopped
-and Moonraker reported `klipper-unavailable`.
-
 The repository also provides
 [`scripts/deploy-f005`](../scripts/deploy-f005) as the standardized
 operator-side deployment interface. The immutable RootFS baseline embeds its
@@ -73,11 +67,6 @@ performs one existing transfer with `--from-qualified --write` for the Qualified
 predecessor, or the unchanged Stock transition for Stock. The current target is
 a no-op even with `--write`. Unknown MCU states refuse. There are no retries or
 recovery attempts, and the Candidate remains hardware-unqualified.
-
-The wrapper and its fail-closed orchestration are **OFFLINE CONFIRMED** by the
-current fixture test. This does not create a new hardware qualification: the
-underlying Stock-to-Fre3nder transition and F005 product components retain
-their existing **QUALIFIED ON DEVICE** status.
 
 `/usr/share/fre3nder/f005-mcu-release.json` remains immutable qualification
 evidence. `/usr/share/fre3nder/f005-runtime-target.json` describes the desired

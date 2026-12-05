@@ -1,8 +1,7 @@
 # Fre3nder documentation
 
-These documents describe the current Fre3nder contract for the supported
-reference scope. Source, fixture, build and hardware qualification are distinct
-states; a procedure or API description does not qualify a new artifact.
+Guides for installing, operating and developing Fre3nder on the supported
+Ender-3 V3 KE reference hardware.
 
 ## Using Fre3nder
 
@@ -40,11 +39,8 @@ states; a procedure or API description does not qualify a new artifact.
 
 ## Troubleshooting
 
-Start with [symptoms and read-only diagnosis](troubleshooting.md), then follow
-the responsible service contract or the bounded recovery path. Do not turn a
-missing prerequisite into an automatic selector, filesystem or firmware write.
+Start with [symptoms and read-only diagnosis](troubleshooting.md) to find the
+relevant service or recovery procedure.
 
-[Research](../research/README.md) indexes historical investigations and exact
-qualification evidence. It is a separate evidence layer, not a prerequisite for
-normal operation or productive builds/tests. [AGENTS.md](../AGENTS.md) defines
-operator-controlled build and hardware actions.
+[Research](../research/README.md) indexes investigations and qualification
+evidence. [AGENTS.md](../AGENTS.md) defines development and hardware rules.

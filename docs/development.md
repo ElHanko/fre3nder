@@ -1,54 +1,23 @@
 # Developing Fre3nder
 
-Work from a repository checkout. Productive inputs are in `build/`,
-`configs/`, `patches/`, `scripts/`, and `tests/`; hardware analysis,
-bring-up, rejected approaches, and dated qualification records belong in
-[`research/`](../research/). Productive builds and runtime must have no
-functional dependency on `research/`. The exact pinned dependencies are in
-[`configs/x2000/sources.json`](../configs/x2000/sources.json).
+Work from a repository checkout. Build and runtime inputs are in `build/`,
+`configs/`, `patches/` and `scripts/`. Fixtures are in `tests/` and source
+pins are in [`configs/x2000/sources.json`](../configs/x2000/sources.json).
+See [`AGENTS.md`](../AGENTS.md) for development rules and approval requirements.
 
 ## Typical iteration
 
-1. Inspect the current implementation and its relevant contract before
-   changing it. Use the smallest change that addresses the observed behavior.
-   Keep device-specific paths, identifiers, and credentials out of tracked
-   files; the ignored `docs/local-device.md` is only for non-secret local
-   details. Follow [`AGENTS.md`](../AGENTS.md) for printer and build gates.
-2. Edit the productive source or configuration and run focused static or
-   fixture checks. For example, use `sh -n` for a changed shell script and
-   select the matching fixture under `tests/`: `tests/test-x2000-storage`,
-   `tests/test-x2000-backup`, `tests/test-deploy-x2000`,
-   `tests/test-x2000-compose-only`, `tests/test_fre3nder_package_core.py`, or the
-   relevant service test. These fixtures do not establish hardware
-   qualification. Check a test's scope before running it.
-3. When the change needs a target artifact, select the smallest build scope
-   described in [the build guide](build.md): `--kernel-only --develop`,
-   `--rootfs-only --develop`, or a complete `--develop` build. A development
-   artifact carries the current X2000 input fingerprint. A component-only
-   build does not rebuild the other component; `--compose-only` validates and
-   combines existing components without building either one. Under the
-   repository's build rule, an automated agent must obtain explicit
-   authorization for the specific build before running it.
-4. Inspect the artifact manifest, effective configuration, hashes, and any
-   affected access path. Record whether the result is source-implemented,
-   fixture-tested, built, or actually qualified on the reference device;
-   these are distinct claims. A build or fixture pass does not authorize
-   deployment. Use the read-only [deployment preflight](installation.md) before
-   proposing a concrete printer operation.
-5. For normal development on a healthy mounted Fre3nder runtime, verify
-   `/run/fre3nder-root/status` reports `active` before editing runtime files
-   or restarting ordinary services. Reproduce any intended product change in
-   repository inputs and validate it there. On-device state is evidence, not
-   the release source of truth. Platform, boot, partition, and MCU writes
-   remain separate operator-controlled operations.
-6. Review the diff and relevant qualification evidence. Preserve exact
-   provenance for imported material and scope device observations to the
-   investigated reference system. Release numbering and tags follow
-   [versioning](versioning.md); user-visible release changes belong in the
-   [changelog](../CHANGELOG.md).
+1. Edit the relevant source or configuration and check it with `sh -n` for
+   shell scripts or the matching fixture in `tests/`. Examples include
+   `tests/test-x2000-storage`, `tests/test-x2000-backup` and
+   `tests/test_fre3nder_package_core.py`.
+2. Select the [build scope](build.md#partial-builds-and-reuse) for the affected
+   component. Check the resulting manifest, effective configuration, checksums
+   and access paths before the [read-only deployment preflight](installation.md#before-staging).
+3. Before editing runtime files or restarting services on the printer, check
+   that `/run/fre3nder-root/status` contains `active`. Reproduce any changes
+   intended for release in the repository inputs.
 
-Application packages are developed and signed from the separate
-`fre3nder-apps` repository. The [app guide](apps.md) describes the platform
-installer and recovery contract. The Moonraker, Fre3nderScreen, F005, storage,
-and OTA documents describe their own specific boundaries. Historical X2000 and
-F005 investigations remain indexed from [`research/README.md`](../research/README.md).
+Package recipes and signing live in `fre3nder-apps`. See [applications](apps.md)
+for the platform lifecycle, [versioning](versioning.md) for release numbers and
+[research](../research/README.md) for device investigations and qualification records.
