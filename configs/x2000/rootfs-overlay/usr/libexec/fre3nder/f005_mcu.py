@@ -36,6 +36,18 @@ def load_release_manifest(path=RUNTIME_TARGET_MANIFEST):
         constants = identity.get("constants", {})
         if any(name not in constants for name in REQUIRED_CONSTANTS):
             raise SafetyError("release manifest lacks %s constants" % identity_name)
+    predecessors = manifest.get("fre3nder_predecessors", {})
+    if not isinstance(predecessors, dict):
+        raise SafetyError("invalid F005 predecessor policy")
+    for target, sources in predecessors.items():
+        if not isinstance(target, str) or not target or not isinstance(sources, list):
+            raise SafetyError("invalid F005 predecessor target")
+        for source in sources:
+            if (not isinstance(source, dict)
+                    or not isinstance(source.get("version"), str)
+                    or not isinstance(source.get("constants"), dict)
+                    or any(name not in source["constants"] for name in REQUIRED_CONSTANTS)):
+                raise SafetyError("invalid F005 predecessor identity")
     return manifest
 
 
@@ -55,6 +67,12 @@ def classify_identity(observed, manifest, qualified_manifest=None):
         return "stock"
     if (qualified_manifest is not None
             and identity_matches(observed, qualified_manifest["fre3nder_release"])):
+        return "fre3nder-qualified"
+    # Preserve the existing transition state name for explicitly supported
+    # predecessors. This is a source policy, not qualification of the target.
+    predecessors = manifest.get("fre3nder_predecessors", {}).get(
+        manifest["fre3nder_release"]["version"], [])
+    if any(identity_matches(observed, source) for source in predecessors):
         return "fre3nder-qualified"
     return "unknown"
 

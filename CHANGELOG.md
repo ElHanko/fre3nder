@@ -19,6 +19,8 @@ Fre3nder 2026.6 is the **Maintenance & Stability Release**.
 - Updated Klipper to the v0.14.0 release with the existing F005 and X2000
   integration patches. The F005 candidate build uses the final 2026.6 runtime
   version and retains the Stock-compatible bootloader identity.
+- Fre3nder system updates automatically install the embedded F005 firmware
+  when a supported predecessor is detected, before starting Klipper.
 - Added the matching 0.20 mm OrcaSlicer Standard process preset.
 
 ### Maintenance and applications

@@ -144,7 +144,7 @@ run_service stock start
 [ ! -e "$called" ]
 [ ! -e "$transition_calls" ]
 
-# A known Qualified predecessor is never covered by the Stock opt-in.
+# A supported Fre3nder predecessor updates independently of Stock opt-in.
 for marker in absent enabled; do
 	rm -rf -- "$runtime"
 	rm -f "$auto_transition_file"
@@ -152,12 +152,28 @@ for marker in absent enabled; do
 		printf '%s' enabled > "$auto_transition_file"
 	fi
 	run_service fre3nder-qualified start > "$tmp/predecessor.log"
-	[ "$(cat "$runtime/status")" = f005-update-required ]
-	grep -Fq 'known qualified F005 predecessor' "$tmp/predecessor.log"
-	[ ! -e "$called" ]
-	[ ! -e "$transition_calls" ]
+	[ "$(cat "$runtime/status")" = active ]
+	grep -Fq 'known Fre3nder F005 predecessor' "$tmp/predecessor.log"
+	[ -e "$called" ]
+	[ "$(wc -l < "$transition_calls")" -eq 1 ]
+	[ "$(cat "$transition_calls")" = '--from-qualified --write' ]
+	run_service fre3nder-qualified start
+	[ "$(wc -l < "$transition_calls")" -eq 1 ]
+	run_service fre3nder stop
+	rm -f "$called" "$transition_calls"
 done
 rm -f "$auto_transition_file"
+
+# A failed automatic predecessor update must not start Klippy or retry.
+rm -rf -- "$runtime"
+FIXTURE_TRANSITION_RC=1 run_service fre3nder-qualified start
+[ "$(cat "$runtime/status")" = mcu-transition-failed ]
+[ ! -e "$called" ]
+[ "$(cat "$transition_calls")" = '--from-qualified --write' ]
+run_service fre3nder-qualified start
+[ "$(cat "$runtime/status")" = mcu-transition-failed ]
+[ "$(wc -l < "$transition_calls")" -eq 1 ]
+rm -f "$transition_calls"
 
 rm -rf -- "$runtime"
 run_service unknown start

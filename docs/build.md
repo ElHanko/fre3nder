@@ -419,8 +419,10 @@ unqualified metadata; UART, Stock identity, MCU constants and the stable
 Without `--develop`, `scripts/deploy-f005` continues to use the qualified record
 and rejects a different effective Runtime target. Its explicit `--develop`
 mode validates the Candidate and exact remote Runtime target before a separately
-authorized MCU update. A previous exact Qualified MCU is recognized as
-`fre3nder-qualified` and S60 reports `f005-update-required`. See
+authorized MCU update. A previous exact Qualified MCU or a supported source
+identity in the target-specific `fre3nder_predecessors` policy is recognized
+as `fre3nder-qualified`. S60 updates the MCU automatically before Klippy
+starts. See
 [F005 switching](f005-mcu-switching.md#f005-build-and-transitional-deployment-interfaces).
 
 The current Moonraker authorization and ownership contract is in

@@ -30,5 +30,25 @@
       "distribution": "embedded in immutable RootFS baseline; replaceable through persistent system overlay"
     },
     "evidence": "reproducible data dictionary and packaged artifact documented by docs/f005.md"
+  },
+  "fre3nder_predecessors": {
+    "fre3nder-f005-2026.6-0-g09ee49e1": [
+      {
+        "version": "?-20260830_120730-cde6ec7a76a4",
+        "constants": {
+          "MCU": "gd32f303xe",
+          "CLOCK_FREQ": 120000000,
+          "SERIAL_BAUD": 230400
+        }
+      },
+      {
+        "version": "fre3nder-f005-2026.6.a-0-g8248ba66",
+        "constants": {
+          "MCU": "gd32f303xe",
+          "CLOCK_FREQ": 120000000,
+          "SERIAL_BAUD": 230400
+        }
+      }
+    ]
   }
 }

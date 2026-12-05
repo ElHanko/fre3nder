@@ -84,6 +84,24 @@ class IdentityTests(unittest.TestCase):
             observed["constants"][name] = "mismatch"
             self.assertEqual(f005_mcu.classify_identity(observed, target, self.manifest), "unknown")
 
+    def test_explicit_predecessor_is_exact_and_target_specific(self):
+        target = copy.deepcopy(self.manifest)
+        target["fre3nder_release"]["version"] = "candidate-runtime"
+        source = self.observed(self.manifest["fre3nder_release"])
+        source["version"] = "previous-runtime"
+        target["fre3nder_predecessors"] = {"candidate-runtime": [source]}
+        self.assertEqual(f005_mcu.classify_identity(self.observed(source), target),
+                         "fre3nder-qualified")
+        for name in ("version", *f005_mcu.REQUIRED_CONSTANTS):
+            observed = self.observed(source)
+            if name == "version":
+                observed[name] += "-unknown"
+            else:
+                observed["constants"][name] = "mismatch"
+            self.assertEqual(f005_mcu.classify_identity(observed, target), "unknown")
+        target["fre3nder_release"]["version"] = "different-target"
+        self.assertEqual(f005_mcu.classify_identity(self.observed(source), target), "unknown")
+
     def test_current_qualified_target_is_not_predecessor(self):
         self.assertEqual(f005_mcu.classify_identity(
             self.observed(self.manifest["fre3nder_release"]), self.manifest, self.manifest),
@@ -108,7 +126,12 @@ class ResetSafetyTests(unittest.TestCase):
         qualified = json.loads(BASE_MANIFEST.read_text())
         target = copy.deepcopy(qualified)
         target["fre3nder_release"]["version"] = "candidate-runtime"
+        predecessor = copy.deepcopy(qualified["fre3nder_release"])
+        predecessor["version"] = "previous-runtime"
+        target["fre3nder_predecessors"] = {"candidate-runtime": [predecessor]}
         cases = (
+            (predecessor, "fre3nder-qualified", True),
+            (predecessor, "stock", False),
             (qualified["stock_identity"], "stock", True),
             (qualified["fre3nder_release"], "stock", False),
             (qualified["fre3nder_release"], "fre3nder-qualified", True),

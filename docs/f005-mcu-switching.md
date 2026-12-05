@@ -84,11 +84,12 @@ trailing newline. With that opt-in present, S60 invokes the existing
 missing helper, invalid marker, or failed transition does not start normal
 Klippy.
 
-For `fre3nder-qualified`, S60 reports `f005-update-required` and starts no
-Klippy. It never automatically upgrades this predecessor, including when the
-Stock auto-transition opt-in is enabled. A Development Candidate update requires
-the explicit `deploy-f005 --develop [--write]` workflow above and subsequent
-on-device qualification; recognizing the predecessor does not qualify the target.
+For `fre3nder-qualified`, S60 automatically invokes the existing
+`f005-stock-to-fre3nder --from-qualified --write` helper before starting
+Klippy. This Fre3nder-to-Fre3nder update does not require the Stock opt-in.
+The Runtime target may declare additional exact predecessor identities under
+`fre3nder_predecessors`, keyed by the target runtime version. A Development
+Candidate remains unqualified until tested on the hardware.
 
 For a mismatch, compare the installed MCU's exact runtime identity with
 `f005-runtime-target.json`. A supported predecessor can use the read-only
@@ -217,8 +218,8 @@ fre3nder: exact current Runtime target
 stock: exact supported Stock identity
   -> existing controlled Stock transition may be allowed
 
-fre3nder-qualified: exact previous Qualified identity
-  -> explicit update required; no automatic transition or Klippy start
+fre3nder-qualified: exact previous Qualified or supported predecessor identity
+  -> install the embedded target before starting Klippy
 
 unknown: all other identities
   -> fail closed
@@ -242,8 +243,8 @@ transition invariants:
    bootloader or flash tool takes it over; and
 4. the qualified host-recovery path remains available.
 
-For manual MCU transitions, and before any startup or reboot that may trigger
-the persistent Stock auto-transition opt-in, the operator must ensure that no
+Before manual MCU transitions or a system update or reboot that may trigger
+an automatic MCU transition, the operator must ensure that no
 print is in progress and no heater is intentionally active. The current
 transition architecture cannot truthfully infer those intentions: for `stock`
 and `fre3nder-qualified`, normal Klippy is deliberately not running, and the
@@ -252,8 +253,8 @@ printer-level print or heater targets.
 
 Before the first bootloader firmware write, the helper resets the exact known
 source MCU, closes its UART connection and waits for the bootloader handoff.
-The automatic Stock transition is likewise performed during the S60 startup
-gate before normal Fre3nder Klippy starts. These properties are machine-enforced;
+Automatic MCU transitions are performed during the S60 startup gate
+before normal Fre3nder Klippy starts. These properties are machine-enforced;
 they do not replace the operator prerequisite that applies before either
 transition path.
 

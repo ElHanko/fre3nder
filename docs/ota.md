@@ -840,7 +840,10 @@ The new release consumes the same logical `HOME` role after activation.
 ## Rollback model
 
 After activation, the previous Fre3nder slot remains available for manual
-fallback. Fre3nder marks the selected slot known-good after
+host fallback. F005 firmware is shared between the slots: automatic MCU
+updates do not roll back with the X2000 slot. An older slot may therefore
+require a separately controlled MCU recovery before printing is available.
+Fre3nder marks the selected slot known-good after
 [post-boot validation](#post-boot-validation-and-known-good-state). For a
 failed boot, follow [recovery](recovery.md).
 

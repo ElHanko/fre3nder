@@ -115,6 +115,21 @@ f005_auto_transition_enabled() {
 		[ "$(cat "$auto_transition_file" 2>/dev/null)" = enabled ]
 }
 
+automatic_f005_transition() {
+	if [ ! -x "$transition_helper" ]; then
+		set_status mcu-transition-unavailable
+		log 'F005 transition helper is unavailable'
+		return 1
+	fi
+	set_status mcu-transitioning
+	if ! "$transition_helper" "$@" >>"$runtime/mcu-transition.log" 2>&1; then
+		set_status mcu-transition-failed
+		log 'automatic F005 transition failed; normal Klippy remains stopped'
+		return 1
+	fi
+	log 'automatic F005 transition completed'
+}
+
 start() {
 	mkdir -p "$runtime" || {
 		log 'runtime setup failed'
@@ -176,13 +191,21 @@ start() {
 		rm -f "$pid_file"
 	fi
 
+	# Do not retry an interrupted or failed automatic transfer on another
+	# service start in this boot.
+	case "$(cat "$status" 2>/dev/null)" in
+	mcu-transitioning|mcu-transition-failed)
+		log 'previous F005 transition did not complete; explicit intervention required'
+		return 0
+		;;
+	esac
+
 	mcu_state=$("$state_helper" 2>>"$runtime/mcu-state.log") || mcu_state=unknown
 	case "$mcu_state" in
 	fre3nder) ;;
 	fre3nder-qualified)
-		set_status f005-update-required
-		log 'known qualified F005 predecessor detected; explicit F005 update required; Klippy remains stopped'
-		return 0
+		log 'known Fre3nder F005 predecessor detected; automatic update required'
+		automatic_f005_transition --from-qualified --write || return 0
 		;;
 	stock)
 		if ! f005_auto_transition_enabled; then
@@ -191,22 +214,8 @@ start() {
 			return 0
 		fi
 
-		if [ ! -x "$transition_helper" ]; then
-			set_status mcu-transition-unavailable
-			log 'Stock MCU detected, but the F005 transition helper is unavailable'
-			return 0
-		fi
-
-		set_status mcu-transitioning
 		log 'Stock MCU detected; automatic F005 transition is enabled'
-
-		if ! "$transition_helper" --write >>"$runtime/mcu-transition.log" 2>&1; then
-			set_status mcu-transition-failed
-			log 'automatic F005 transition failed; normal Klippy remains stopped'
-			return 0
-		fi
-
-		log 'automatic F005 transition completed'
+		automatic_f005_transition --write || return 0
 		;;
 	*)
 		set_status unknown-mcu
