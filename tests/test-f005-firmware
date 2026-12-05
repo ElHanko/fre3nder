@@ -447,7 +447,21 @@ cp "$new_candidate/"* "$candidate_dir/"
         (project / ".fre3nder-project.json").write_text(json.dumps({
             "project_commit": self.candidate["project_commit"], "project_worktree_status": "clean",
         }))
+        (project / ".gitignore").write_text("/local/\n")
+        subprocess.run(["git", "init", "-q", str(project)], check=True)
+        subprocess.run(["git", "-C", str(project), "add", "."], check=True)
+        subprocess.run([
+            "git", "-C", str(project),
+            "-c", "user.name=Fixture",
+            "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false",
+            "commit", "-qm", "fixture"
+        ], check=True)
+
         candidate = copy.deepcopy(self.candidate)
+        candidate["project_commit"] = subprocess.check_output(
+            ["git", "-C", str(project), "rev-parse", "HEAD"],
+            text=True).strip()
         candidate["inputs"] = {relative: sha256(project / relative) for relative in CANDIDATE_INPUTS}
         new_candidate = self.directory / "new-candidate"
         new_candidate.mkdir()
@@ -488,6 +502,17 @@ cp "$new_candidate/"* "$candidate_dir/"
                 self.assertIn(f"F005 candidate {selection}", result.stdout.splitlines())
                 self.assertEqual(identity, validate(project, new_firmware, "candidate", "development"))
             return identity
+
+        dirty = project / "dirty.txt"
+        dirty.write_text("fixture")
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(log.read_text(), "")
+        self.assertIn("release build requires a clean project worktree",
+                      result.stdout + result.stderr)
+        self.assertRegex(result.stdout,
+                         r"(?m)^Preflight\s+\d+:\d+:\d+\s+FAIL$")
+        dirty.unlink()
 
         check_success()
         first = check_success("--develop", selection="rebuilt")

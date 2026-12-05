@@ -55,7 +55,7 @@ development_begin() {
 	development_logging=true
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
-	printf '=== Fre3nder Development Build ===\nLog: %s\n\n' "$development_log"
+	printf '=== Fre3nder %s Build ===\nLog: %s\n\n' "$build_mode" "$development_log"
 }
 
 development_log_output() {
@@ -66,13 +66,13 @@ development_log_output() {
 }
 
 begin_phase() {
-	[ "$develop" = true ] || return 0
+	[ "$development_logging" = true ] || return 0
 	development_phase=$1
 	printf 'BEGIN %s %s\n' "$development_phase" "$(date +%s)" >> "$development_dir/phases"
 }
 
 end_phase() {
-	[ "$develop" = true ] || return 0
+	[ "$development_logging" = true ] || return 0
 	printf 'END %s %s PASS\n' "$development_phase" "$(date +%s)" >> "$development_dir/phases"
 	# Drain the log before reusing its embedded toolchain timestamps.
 	exec 1>&3 2>&4
@@ -85,7 +85,7 @@ end_phase() {
 development_report() {
 	awk -v log_path="$development_log" -v started="$development_started" \
 		-v finished="${development_finished:-0}" -v result="$2" \
-		-v summary_phase="$1" -v scope="$build_scope" -v screen_package="$factory_seed" \
+		-v build_mode="$build_mode" -v summary_phase="$1" -v scope="$build_scope" -v screen_package="$factory_seed" \
 		-v f005_selection="$f005_selection" -v screen="$fre3nderscreen_app" '
 		function duration(seconds) {
 			if (seconds < 0) seconds = 0
@@ -134,9 +134,9 @@ development_report() {
 				print ""
 				exit
 			}
-			printf "\n=== Fre3nder Development Build ===\nLog: %s\n\n", log_path
+			printf "\n=== Fre3nder %s Build ===\nLog: %s\n\n", build_mode, log_path
 			printf "%-16s %8s    %s\n", "Phase", "Dauer", "Status"
-			row("Kernel"); row("Toolchain")
+			row("Preflight"); row("Kernel"); row("Toolchain")
 			if (scope != "kernel") row("F005")
 			row("RootFS"); row("OTA")
 			if (screen == "true") row("Fre3nderScreen")
@@ -174,12 +174,13 @@ Build scope:
 
 Build mode:
   --develop          Allow a development build from the current worktree
-                     Write a live /tmp log and phase timing summary
                      Reuse or rebuild the current F005 candidate for RootFS
 
 Additional components:
   --f005-build       Force an F005 candidate rebuild (requires --develop and RootFS)
   --fre3nderscreen-app  Build a development Screen app (requires --develop and RootFS)
+
+All build modes write a live /tmp log and phase timing summary.
 
 General:
   -h, --help         Show this help
@@ -259,9 +260,23 @@ if [ "$f005_build" = true ] && [ "$develop" != true ]; then
 	fail '--f005-build requires --develop; release uses qualified F005 firmware'
 fi
 
+build_mode=Release
 if [ "$develop" = true ]; then
-	development_begin
+    build_mode=Development
 fi
+
+development_begin
+begin_phase Preflight
+
+if [ "$develop" = false ] && [ "$compose_only" = false ]; then
+    worktree_status=$(git -C "$root" status --porcelain=v1)
+    if [ -n "$worktree_status" ]; then
+        printf '%s\n' "$worktree_status" >&2
+        fail 'release build requires a clean project worktree'
+    fi
+fi
+
+end_phase
 
 clean_rootfs_python_cache() {
 	overlay="$root/configs/x2000/rootfs-overlay"
@@ -475,8 +490,12 @@ if rootfs_manifest.get("artifact_mode") == "development":
         capture_output=True,
         text=True,
     ).stdout.strip()
-elif composition_status:
-    raise SystemExit("release composition requires a clean project worktree")
+else:
+    if composition_status:
+        raise SystemExit("release composition requires a clean project worktree")
+    for manifest in (kernel_manifest, rootfs_manifest):
+        if manifest.get("project_worktree_status") != "clean":
+            raise SystemExit("release composition requires clean component provenance")
 
 expected_ota_public_key_sha256 = hashlib.sha256(
     ota_public_key.read_bytes()

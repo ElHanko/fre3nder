@@ -116,6 +116,16 @@ printf '=== Fre3nderScreen development package: PASS ===\n'
 printf 'Package:  %s/factory.fre3app\n' "$FIXTURE_DIR"
 ''')
         (self.directory / "factory.fre3app").write_text("fixture package\n")
+        (self.project / ".gitignore").write_text("/local/\n")
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        subprocess.run(["git", "-C", str(self.project), "add", "."], check=True)
+        subprocess.run([
+            "git", "-C", str(self.project),
+            "-c", "user.name=Fixture",
+            "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false",
+            "commit", "-qm", "fixture"
+        ], check=True)
 
     def write(self, path, body):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -170,7 +180,7 @@ printf 'Package:  %s/factory.fre3app\n' "$FIXTURE_DIR"
         self.assertEqual(self.row(result.stdout, "Kernel"), ("00:00:04", "PASS"))
         self.assertEqual(self.row(result.stdout, "Toolchain"), ("00:00:04", "PASS"))
         self.assertEqual(self.row(result.stdout, "F005"), ("00:00:02", "PASS"))
-        self.assertEqual(self.row(result.stdout, "Gesamt"), ("00:00:26", "PASS"))
+        self.assertEqual(self.row(result.stdout, "Gesamt"), ("00:00:30", "PASS"))
         phases = ("Kernel", "Toolchain", "RootFS", "OTA")
         for index, phase in enumerate(phases):
             position = self.assert_phase_summary(result.stdout, phase)
@@ -182,13 +192,14 @@ printf 'Package:  %s/factory.fre3app\n' "$FIXTURE_DIR"
         self.assert_phase_summary(result.stdout, "F005")
         self.assertTrue(result.stdout.endswith(
             "Phase               Dauer    Status\n"
+            "Preflight        00:00:02    PASS\n"
             "Kernel           00:00:04    PASS\n"
             "Toolchain        00:00:04    PASS\n"
             "F005             00:00:02    PASS\n"
             "RootFS           00:00:02    PASS\n"
             "OTA              00:00:02    PASS\n"
             "------------------------------------\n"
-            "Gesamt           00:00:26    PASS\n"
+            "Gesamt           00:00:30    PASS\n"
             "F005 candidate reused\n"), result.stdout)
 
     def test_scopes_and_optional_components(self):
@@ -248,7 +259,7 @@ printf 'Package:  %s/factory.fre3app\n' "$FIXTURE_DIR"
         self.assertEqual(self.row(result.stdout, "Toolchain")[1], "FAIL")
         self.assertEqual(self.row(result.stdout, "Kernel")[1], "ABORT")
         self.assertEqual(self.row(result.stdout, "RootFS")[1], "SKIP")
-        self.assertNotIn("========================================", result.stdout)
+        self.assertNotIn("  Kernel:", result.stdout)
 
     def test_early_abort_before_any_phase(self):
         (self.project / "local/production/keys/ota/private.pem").unlink()
@@ -273,9 +284,9 @@ printf 'Package:  %s/factory.fre3app\n' "$FIXTURE_DIR"
     def test_unique_private_logs_and_unchanged_release_mode(self):
         release = self.run_build("--kernel-only")
         self.assertEqual(release.returncode, 0, release.stdout)
-        self.assertFalse(self.log_paths(release.stdout))
+        self.assert_log(release)
         self.assertNotIn("Development Build", release.stdout)
-        self.assertNotIn("========================================", release.stdout)
+        self.assert_phase_summary(release.stdout, "Kernel")
         release_mode = stat.S_IMODE((self.directory / "mode-test").stat().st_mode)
         first = self.run_build("--develop", "--kernel-only")
         second = self.run_build("--develop", "--kernel-only")
@@ -283,8 +294,8 @@ printf 'Package:  %s/factory.fre3app\n' "$FIXTURE_DIR"
         self.assertEqual(stat.S_IMODE((self.directory / "mode-test").stat().st_mode), release_mode)
         failure = self.run_build("--kernel-only", FAIL_PHASE="Kernel", FAIL_CODE="29")
         self.assertEqual(failure.returncode, 29)
-        self.assertFalse(self.log_paths(failure.stdout))
-        self.assertEqual(failure.stdout, "Kernel stdout\nKernel stderr\n")
+        self.assert_log(failure)
+        self.assertEqual(self.row(failure.stdout, "Kernel")[1], "FAIL")
 
     def test_stdin_is_preserved(self):
         result = self.run_build("--develop", "--rootfs-only", input="fixture stdin\n",
@@ -356,7 +367,7 @@ printf 'Package:  %s/factory.fre3app\n' "$FIXTURE_DIR"
         self.assertEqual(process.returncode, 143, output)
         self.assert_log(subprocess.CompletedProcess([], process.returncode, output))
 
-    def test_container_markers_are_development_only(self):
+    def test_container_markers_in_both_modes(self):
         source = (ROOT / "build/x2000/entrypoint.sh").read_text()
         prefix = source.split("build_kernel_only() {\n", 1)[1].split(
             '\tmake -C "$buildroot" O="$brout" -j"$jobs" linux-firmware', 1)[0]
@@ -368,7 +379,7 @@ printf 'Package:  %s/factory.fre3app\n' "$FIXTURE_DIR"
                                              buildroot="fixture"), text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.count("[fre3nder-toolchain]"),
-                             2 if mode == "development" else 0)
+                             2)
 
 
 if __name__ == "__main__":
