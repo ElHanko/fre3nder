@@ -54,6 +54,16 @@ SPDX-FileCopyrightText = "NOASSERTION"
 SPDX-License-Identifier = "GPL-2.0-or-later"
 
 [[annotations]]
+path = "patches/python-pillow/**"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+    "1997-2011 Secret Labs AB",
+    "1995-2011 Fredrik Lundh and contributors",
+    "2010 Jeffrey A. Clark and contributors",
+]
+SPDX-License-Identifier = "MIT-CMU"
+
+[[annotations]]
 path = "patches/klipper/**"
 precedence = "closest"
 SPDX-FileCopyrightText = "NOASSERTION"

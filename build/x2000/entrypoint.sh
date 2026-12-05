@@ -89,6 +89,7 @@ buildroot_legacy_adoption_commit=$("$project/scripts/source-value" buildroot.leg
 buildroot_patch="$project/patches/buildroot/0001-mips-add-ingenic-xburst2-target.patch"
 buildroot_python_patch="$project/patches/buildroot/0002-klipper-python-dependencies.patch"
 buildroot_version_patch="$project/patches/buildroot/0003-fre3nder-version.patch"
+buildroot_security_patch="$project/patches/buildroot/0004-python-package-security.patch"
 buildroot_toolchain_marker=.fre3nder-toolchain-fingerprint
 klipper_url=$("$project/scripts/source-value" userspace.klipper.repository)
 klipper_commit=$("$project/scripts/source-value" userspace.klipper.commit)
@@ -245,7 +246,8 @@ prepare_buildroot() {
 	git -C "$buildroot" clean -fdx
 	git -C "$buildroot" checkout --detach "$buildroot_commit"
 	verify_buildroot_release
-	for patch in "$buildroot_patch" "$buildroot_python_patch" "$buildroot_version_patch"; do
+	for patch in "$buildroot_patch" "$buildroot_python_patch" \
+		"$buildroot_version_patch" "$buildroot_security_patch"; do
 		git -C "$buildroot" apply --check "$patch"
 		git -C "$buildroot" apply "$patch"
 		git -C "$buildroot" apply --reverse --check "$patch"
@@ -276,19 +278,20 @@ check_buildroot_source() {
 			echo 'Unexpected staged Buildroot source changes' >&2
 			exit 1
 		}
-		# Buildroot includes package Makefiles via wildcards.
-		[ -z "$(git -C "$buildroot" ls-files --others --exclude-standard)" ] || {
-			echo 'Unexpected untracked Buildroot source files' >&2
-			exit 1
-		}
 		check_dir=$(mktemp -d)
 		trap 'rm -rf -- "$check_dir"' EXIT HUP INT TERM
 		export GIT_INDEX_FILE="$check_dir/index"
 		git -C "$buildroot" read-tree "$buildroot_commit"
-		for patch in "$buildroot_patch" "$buildroot_python_patch" "$buildroot_version_patch"; do
+		for patch in "$buildroot_patch" "$buildroot_python_patch" \
+			"$buildroot_version_patch" "$buildroot_security_patch"; do
 			git -C "$buildroot" apply --cached --check "$patch"
 			git -C "$buildroot" apply --cached "$patch"
 		done
+		# Buildroot picks up additional package files, including obsolete patches.
+		[ -z "$(git -C "$buildroot" ls-files --others --exclude-standard)" ] || {
+			echo 'Unexpected untracked Buildroot source files' >&2
+			exit 1
+		}
 		# Compare exact tracked contents; generated build outputs are excluded.
 		git -C "$buildroot" diff --quiet || {
 			echo 'Unexpected tracked Buildroot source changes' >&2
@@ -337,6 +340,7 @@ buildroot_toolchain_fingerprint() {
 	patch_record=$(sha256sum "$buildroot_patch")
 	python_patch_record=$(sha256sum "$buildroot_python_patch")
 	version_patch_record=$(sha256sum "$buildroot_version_patch")
+	security_patch_record=$(sha256sum "$buildroot_security_patch")
 	defconfig_sha256=${defconfig_record%% *}
 	patch_sha256=${patch_record%% *}
 	{
@@ -348,6 +352,7 @@ buildroot_toolchain_fingerprint() {
 		printf 'xburst2.patch=%s\n' "$patch_sha256"
 		printf 'klipper-python.patch=%s\n' "${python_patch_record%% *}"
 		printf 'version.patch=%s\n' "${version_patch_record%% *}"
+		printf 'python-security.patch=%s\n' "${security_patch_record%% *}"
 	} | sha256sum | awk '{print $1}'
 }
 

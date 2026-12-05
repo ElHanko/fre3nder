@@ -1,0 +1,523 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Base: upstream Buildroot 2025.02.20 (2f9129e7909bff6d78ae8cfda3d0e73503dfcac6).
+# Tornado 6.5.8 satisfies Moonraker's upper bound and includes the multipart
+# limits and subsequent parser fixes. It supersedes the three older patches.
+# https://www.tornadoweb.org/en/stable/releases/v6.5.5.html
+# https://www.tornadoweb.org/en/stable/releases/v6.5.8.html
+# urllib3 and pyasn1 use upstream security releases with the existing backends.
+# https://github.com/urllib3/urllib3/releases/tag/2.8.0
+# https://github.com/pyasn1/pyasn1/releases/tag/v0.6.5
+# Source URLs and archive hashes come from the corresponding PyPI releases.
+# Pillow 11.1.0 names MIT-CMU in LICENSE. Its decoder backports are applied
+# through BR2_GLOBAL_PATCH_DIR.
+
+diff --git a/package/python-pillow/python-pillow.mk b/package/python-pillow/python-pillow.mk
+index 1053bec..8a02b11 100644
+--- a/package/python-pillow/python-pillow.mk
++++ b/package/python-pillow/python-pillow.mk
+@@ -7,7 +7,7 @@
+ PYTHON_PILLOW_VERSION = 11.1.0
+ PYTHON_PILLOW_SITE = https://files.pythonhosted.org/packages/f3/af/c097e544e7bd278333db77933e535098c259609c4eb3b85381109602fb5b
+ PYTHON_PILLOW_SOURCE = pillow-$(PYTHON_PILLOW_VERSION).tar.gz
+-PYTHON_PILLOW_LICENSE = HPND
++PYTHON_PILLOW_LICENSE = MIT-CMU
+ PYTHON_PILLOW_LICENSE_FILES = LICENSE
+ PYTHON_PILLOW_CPE_ID_VENDOR = python
+ PYTHON_PILLOW_CPE_ID_PRODUCT = pillow
+diff --git a/package/python-pyasn1/python-pyasn1.hash b/package/python-pyasn1/python-pyasn1.hash
+index eea1118..ea3c350 100644
+--- a/package/python-pyasn1/python-pyasn1.hash
++++ b/package/python-pyasn1/python-pyasn1.hash
+@@ -1,5 +1,5 @@
+ # md5, sha256 from https://pypi.org/pypi/pyasn1/json
+-md5  b7a8127ed5fc251943e47dbef51ea6c8  pyasn1-0.6.3.tar.gz
+-sha256  697a8ecd6d98891189184ca1fa05d1bb00e2f84b5977c481452050549c8a72cf  pyasn1-0.6.3.tar.gz
++md5  149c7bfcd5cbe4c10261ed6724cee161  pyasn1-0.6.5.tar.gz
++sha256  6b11616a6bcf3a40e635f082bb232fa57b5e0dd7f517bd7ddd69ec3794508a47  pyasn1-0.6.5.tar.gz
+ # Locally computed sha256 checksums
+ sha256  2aad5fc00f705c4a1addb83eed10a6a75d286a3779f0cf8519d87e62bc4735fd  LICENSE.rst
+diff --git a/package/python-pyasn1/python-pyasn1.mk b/package/python-pyasn1/python-pyasn1.mk
+index 7278b3f..390ebb7 100644
+--- a/package/python-pyasn1/python-pyasn1.mk
++++ b/package/python-pyasn1/python-pyasn1.mk
+@@ -4,9 +4,9 @@
+ #
+ ################################################################################
+ 
+-PYTHON_PYASN1_VERSION = 0.6.3
++PYTHON_PYASN1_VERSION = 0.6.5
+ PYTHON_PYASN1_SOURCE = pyasn1-$(PYTHON_PYASN1_VERSION).tar.gz
+-PYTHON_PYASN1_SITE = https://files.pythonhosted.org/packages/5c/5f/6583902b6f79b399c9c40674ac384fd9cd77805f9e6205075f828ef11fb2
++PYTHON_PYASN1_SITE = https://files.pythonhosted.org/packages/88/7e/3c0da41061a2021cac7cd524fd57092adbe5b515e8bf9005702e366802e2
+ PYTHON_PYASN1_SETUP_TYPE = setuptools
+ PYTHON_PYASN1_LICENSE = BSD-2-Clause
+ PYTHON_PYASN1_LICENSE_FILES = LICENSE.rst
+diff --git a/package/python-tornado/0001-httputil-raise-errors-instead-of-logging-in.patch b/package/python-tornado/0001-httputil-raise-errors-instead-of-logging-in.patch
+deleted file mode 100644
+index 85f5852..0000000
+--- a/package/python-tornado/0001-httputil-raise-errors-instead-of-logging-in.patch
++++ /dev/null
+@@ -1,234 +0,0 @@
+-From cc61050e8f26697463142d99864b562e8470b41d Mon Sep 17 00:00:00 2001
+-From: Ben Darnell <ben@bendarnell.com>
+-Date: Thu, 8 May 2025 13:29:43 -0400
+-Subject: [PATCH] httputil: Raise errors instead of logging in
+- multipart/form-data parsing
+-
+-We used to continue after logging an error, which allowed repeated
+-errors to spam the logs. The error raised here will still be logged,
+-but only once per request, consistent with other error handling in
+-Tornado.
+-
+-Upstream: https://github.com/tornadoweb/tornado/commit/b39b892bf78fe8fea01dd45199aa88307e7162f3
+-
+-CVE: CVE-2025-47287
+-
+-Signed-off-by: Titouan Christophe <titouan.christophe@mind.be>
+----
+- tornado/httputil.py             | 30 +++++++++++-------------------
+- tornado/test/httpserver_test.py |  4 ++--
+- tornado/test/httputil_test.py   | 13 ++++++++-----
+- tornado/web.py                  | 17 +++++++++++++----
+- 4 files changed, 34 insertions(+), 30 deletions(-)
+-
+-diff --git a/tornado/httputil.py b/tornado/httputil.py
+-index 7044aca02..ef460985e 100644
+---- a/tornado/httputil.py
+-+++ b/tornado/httputil.py
+-@@ -34,7 +34,6 @@
+- from urllib.parse import urlencode, urlparse, urlunparse, parse_qsl
+- 
+- from tornado.escape import native_str, parse_qs_bytes, utf8
+--from tornado.log import gen_log
+- from tornado.util import ObjectDict, unicode_type
+- 
+- 
+-@@ -884,25 +883,22 @@ def parse_body_arguments(
+-     """
+-     if content_type.startswith("application/x-www-form-urlencoded"):
+-         if headers and "Content-Encoding" in headers:
+--            gen_log.warning(
+--                "Unsupported Content-Encoding: %s", headers["Content-Encoding"]
+-+            raise HTTPInputError(
+-+                "Unsupported Content-Encoding: %s" % headers["Content-Encoding"]
+-             )
+--            return
+-         try:
+-             # real charset decoding will happen in RequestHandler.decode_argument()
+-             uri_arguments = parse_qs_bytes(body, keep_blank_values=True)
+-         except Exception as e:
+--            gen_log.warning("Invalid x-www-form-urlencoded body: %s", e)
+--            uri_arguments = {}
+-+            raise HTTPInputError("Invalid x-www-form-urlencoded body: %s" % e) from e
+-         for name, values in uri_arguments.items():
+-             if values:
+-                 arguments.setdefault(name, []).extend(values)
+-     elif content_type.startswith("multipart/form-data"):
+-         if headers and "Content-Encoding" in headers:
+--            gen_log.warning(
+--                "Unsupported Content-Encoding: %s", headers["Content-Encoding"]
+-+            raise HTTPInputError(
+-+                "Unsupported Content-Encoding: %s" % headers["Content-Encoding"]
+-             )
+--            return
+-         try:
+-             fields = content_type.split(";")
+-             for field in fields:
+-@@ -911,9 +907,9 @@ def parse_body_arguments(
+-                     parse_multipart_form_data(utf8(v), body, arguments, files)
+-                     break
+-             else:
+--                raise ValueError("multipart boundary not found")
+-+                raise HTTPInputError("multipart boundary not found")
+-         except Exception as e:
+--            gen_log.warning("Invalid multipart/form-data: %s", e)
+-+            raise HTTPInputError("Invalid multipart/form-data: %s" % e) from e
+- 
+- 
+- def parse_multipart_form_data(
+-@@ -942,26 +938,22 @@ def parse_multipart_form_data(
+-         boundary = boundary[1:-1]
+-     final_boundary_index = data.rfind(b"--" + boundary + b"--")
+-     if final_boundary_index == -1:
+--        gen_log.warning("Invalid multipart/form-data: no final boundary")
+--        return
+-+        raise HTTPInputError("Invalid multipart/form-data: no final boundary found")
+-     parts = data[:final_boundary_index].split(b"--" + boundary + b"\r\n")
+-     for part in parts:
+-         if not part:
+-             continue
+-         eoh = part.find(b"\r\n\r\n")
+-         if eoh == -1:
+--            gen_log.warning("multipart/form-data missing headers")
+--            continue
+-+            raise HTTPInputError("multipart/form-data missing headers")
+-         headers = HTTPHeaders.parse(part[:eoh].decode("utf-8"))
+-         disp_header = headers.get("Content-Disposition", "")
+-         disposition, disp_params = _parse_header(disp_header)
+-         if disposition != "form-data" or not part.endswith(b"\r\n"):
+--            gen_log.warning("Invalid multipart/form-data")
+--            continue
+-+            raise HTTPInputError("Invalid multipart/form-data")
+-         value = part[eoh + 4 : -2]
+-         if not disp_params.get("name"):
+--            gen_log.warning("multipart/form-data value missing name")
+--            continue
+-+            raise HTTPInputError("multipart/form-data missing name")
+-         name = disp_params["name"]
+-         if disp_params.get("filename"):
+-             ctype = headers.get("Content-Type", "application/unknown")
+-diff --git a/tornado/test/httpserver_test.py b/tornado/test/httpserver_test.py
+-index 570cb64ca..f197cfef8 100644
+---- a/tornado/test/httpserver_test.py
+-+++ b/tornado/test/httpserver_test.py
+-@@ -1148,9 +1148,9 @@ def test_gzip_unsupported(self):
+-         # Gzip support is opt-in; without it the server fails to parse
+-         # the body (but parsing form bodies is currently just a log message,
+-         # not a fatal error).
+--        with ExpectLog(gen_log, "Unsupported Content-Encoding"):
+-+        with ExpectLog(gen_log, ".*Unsupported Content-Encoding"):
+-             response = self.post_gzip("foo=bar")
+--        self.assertEqual(json_decode(response.body), {})
+-+        self.assertEqual(response.code, 400)
+- 
+- 
+- class StreamingChunkSizeTest(AsyncHTTPTestCase):
+-diff --git a/tornado/test/httputil_test.py b/tornado/test/httputil_test.py
+-index 30fbec4d7..7a09beaa3 100644
+---- a/tornado/test/httputil_test.py
+-+++ b/tornado/test/httputil_test.py
+-@@ -12,7 +12,6 @@
+- )
+- from tornado.escape import utf8, native_str
+- from tornado.log import gen_log
+--from tornado.testing import ExpectLog
+- from tornado.test.util import ignore_deprecation
+- 
+- import copy
+-@@ -195,7 +194,9 @@ def test_missing_headers(self):
+-             b"\n", b"\r\n"
+-         )
+-         args, files = form_data_args()
+--        with ExpectLog(gen_log, "multipart/form-data missing headers"):
+-+        with self.assertRaises(
+-+            HTTPInputError, msg="multipart/form-data missing headers"
+-+        ):
+-             parse_multipart_form_data(b"1234", data, args, files)
+-         self.assertEqual(files, {})
+- 
+-@@ -209,7 +210,7 @@ def test_invalid_content_disposition(self):
+-             b"\n", b"\r\n"
+-         )
+-         args, files = form_data_args()
+--        with ExpectLog(gen_log, "Invalid multipart/form-data"):
+-+        with self.assertRaises(HTTPInputError, msg="Invalid multipart/form-data"):
+-             parse_multipart_form_data(b"1234", data, args, files)
+-         self.assertEqual(files, {})
+- 
+-@@ -222,7 +223,7 @@ def test_line_does_not_end_with_correct_line_break(self):
+-             b"\n", b"\r\n"
+-         )
+-         args, files = form_data_args()
+--        with ExpectLog(gen_log, "Invalid multipart/form-data"):
+-+        with self.assertRaises(HTTPInputError, msg="Invalid multipart/form-data"):
+-             parse_multipart_form_data(b"1234", data, args, files)
+-         self.assertEqual(files, {})
+- 
+-@@ -236,7 +237,9 @@ def test_content_disposition_header_without_name_parameter(self):
+-             b"\n", b"\r\n"
+-         )
+-         args, files = form_data_args()
+--        with ExpectLog(gen_log, "multipart/form-data value missing name"):
+-+        with self.assertRaises(
+-+            HTTPInputError, msg="multipart/form-data value missing name"
+-+        ):
+-             parse_multipart_form_data(b"1234", data, args, files)
+-         self.assertEqual(files, {})
+- 
+-diff --git a/tornado/web.py b/tornado/web.py
+-index 0303f547e..2f702d648 100644
+---- a/tornado/web.py
+-+++ b/tornado/web.py
+-@@ -1801,6 +1801,14 @@ async def _execute(
+-         try:
+-             if self.request.method not in self.SUPPORTED_METHODS:
+-                 raise HTTPError(405)
+-+
+-+            # If we're not in stream_request_body mode, this is the place where we parse the body.
+-+            if not _has_stream_request_body(self.__class__):
+-+                try:
+-+                    self.request._parse_body()
+-+                except httputil.HTTPInputError as e:
+-+                    raise HTTPError(400, "Invalid body: %s" % e) from e
+-+
+-             self.path_args = [self.decode_argument(arg) for arg in args]
+-             self.path_kwargs = dict(
+-                 (k, self.decode_argument(v, name=k)) for (k, v) in kwargs.items()
+-@@ -1992,7 +2000,7 @@ def _has_stream_request_body(cls: Type[RequestHandler]) -> bool:
+- 
+- 
+- def removeslash(
+--    method: Callable[..., Optional[Awaitable[None]]]
+-+    method: Callable[..., Optional[Awaitable[None]]],
+- ) -> Callable[..., Optional[Awaitable[None]]]:
+-     """Use this decorator to remove trailing slashes from the request path.
+- 
+-@@ -2021,7 +2029,7 @@ def wrapper(  # type: ignore
+- 
+- 
+- def addslash(
+--    method: Callable[..., Optional[Awaitable[None]]]
+-+    method: Callable[..., Optional[Awaitable[None]]],
+- ) -> Callable[..., Optional[Awaitable[None]]]:
+-     """Use this decorator to add a missing trailing slash to the request path.
+- 
+-@@ -2445,8 +2453,9 @@ def finish(self) -> None:
+-         if self.stream_request_body:
+-             future_set_result_unless_cancelled(self.request._body_future, None)
+-         else:
+-+            # Note that the body gets parsed in RequestHandler._execute so it can be in
+-+            # the right exception handler scope.
+-             self.request.body = b"".join(self.chunks)
+--            self.request._parse_body()
+-             self.execute()
+- 
+-     def on_connection_close(self) -> None:
+-@@ -3332,7 +3341,7 @@ def transform_chunk(self, chunk: bytes, finishing: bool) -> bytes:
+- 
+- 
+- def authenticated(
+--    method: Callable[..., Optional[Awaitable[None]]]
+-+    method: Callable[..., Optional[Awaitable[None]]],
+- ) -> Callable[..., Optional[Awaitable[None]]]:
+-     """Decorate methods with this to require that the user be logged in.
+- 
+diff --git a/package/python-tornado/0002-web-Harden-against-invalid-HTTP-reason-phrases.patch b/package/python-tornado/0002-web-Harden-against-invalid-HTTP-reason-phrases.patch
+deleted file mode 100644
+index ac3c980..0000000
+--- a/package/python-tornado/0002-web-Harden-against-invalid-HTTP-reason-phrases.patch
++++ /dev/null
+@@ -1,83 +0,0 @@
+-From 9c163aebeaad9e6e7d28bac1f33580eb00b0e421 Mon Sep 17 00:00:00 2001
+-From: Ben Darnell <ben@bendarnell.com>
+-Date: Wed, 10 Dec 2025 15:15:25 -0500
+-Subject: [PATCH] web: Harden against invalid HTTP reason phrases
+-
+-We allow applications to set custom reason phrases for the HTTP status
+-line (to support custom status codes), but if this were exposed to
+-untrusted data it could be exploited in various ways. This commit
+-guards against invalid reason phrases in both HTTP headers and in
+-error pages.
+-
+-CVE: CVE-2025-67724
+-Upstream: https://github.com/tornadoweb/tornado/commit/9c163aebeaad9e6e7d28bac1f33580eb00b0e421
+-Signed-off-by: Thomas Perale <thomas.perale@mind.be>
+----
+- tornado/web.py           | 25 +++++++++++++++++++------
+- 1 files changed, 19 insertions(+), 6 deletions(-)
+-
+-diff --git a/tornado/web.py b/tornado/web.py
+-index 2f702d6480..2351afdbe2 100644
+---- a/tornado/web.py
+-+++ b/tornado/web.py
+-@@ -359,8 +359,10 @@ def set_status(self, status_code: int, reason: Optional[str] = None) -> None:
+- 
+-         :arg int status_code: Response status code.
+-         :arg str reason: Human-readable reason phrase describing the status
+--            code. If ``None``, it will be filled in from
+--            `http.client.responses` or "Unknown".
+-+            code (for example, the "Not Found" in ``HTTP/1.1 404 Not Found``).
+-+            Normally determined automatically from `http.client.responses`; this
+-+            argument should only be used if you need to use a non-standard
+-+            status code.
+- 
+-         .. versionchanged:: 5.0
+- 
+-@@ -369,6 +371,14 @@ def set_status(self, status_code: int, reason: Optional[str] = None) -> None:
+-         """
+-         self._status_code = status_code
+-         if reason is not None:
+-+            if "<" in reason or not httputil._ABNF.reason_phrase.fullmatch(reason):
+-+                # Logically this would be better as an exception, but this method
+-+                # is called on error-handling paths that would need some refactoring
+-+                # to tolerate internal errors cleanly.
+-+                #
+-+                # The check for "<" is a defense-in-depth against XSS attacks (we also
+-+                # escape the reason when rendering error pages).
+-+                reason = "Unknown"
+-             self._reason = escape.native_str(reason)
+-         else:
+-             self._reason = httputil.responses.get(status_code, "Unknown")
+-@@ -1345,7 +1355,8 @@ def send_error(self, status_code: int = 500, **kwargs: Any) -> None:
+-                 reason = exception.reason
+-         self.set_status(status_code, reason=reason)
+-         try:
+--            self.write_error(status_code, **kwargs)
+-+            if status_code != 304:
+-+                self.write_error(status_code, **kwargs)
+-         except Exception:
+-             app_log.error("Uncaught exception in write_error", exc_info=True)
+-         if not self._finished:
+-@@ -1373,7 +1384,7 @@ def write_error(self, status_code: int, **kwargs: Any) -> None:
+-             self.finish(
+-                 "<html><title>%(code)d: %(message)s</title>"
+-                 "<body>%(code)d: %(message)s</body></html>"
+--                % {"code": status_code, "message": self._reason}
+-+                % {"code": status_code, "message": escape.xhtml_escape(self._reason)}
+-             )
+- 
+-     @property
+-@@ -2520,9 +2531,11 @@ class HTTPError(Exception):
+-         mode).  May contain ``%s``-style placeholders, which will be filled
+-         in with remaining positional parameters.
+-     :arg str reason: Keyword-only argument.  The HTTP "reason" phrase
+--        to pass in the status line along with ``status_code``.  Normally
+-+        to pass in the status line along with ``status_code`` (for example,
+-+        the "Not Found" in ``HTTP/1.1 404 Not Found``).  Normally
+-         determined automatically from ``status_code``, but can be used
+--        to use a non-standard numeric code.
+-+        to use a non-standard numeric code. This is not a general-purpose
+-+        error message.
+-     """
+- 
+-     def __init__(
+diff --git a/package/python-tornado/0003-httputil-Fix-quadratic-behavior-in-parseparam.patch b/package/python-tornado/0003-httputil-Fix-quadratic-behavior-in-parseparam.patch
+deleted file mode 100644
+index f1f4d5a..0000000
+--- a/package/python-tornado/0003-httputil-Fix-quadratic-behavior-in-parseparam.patch
++++ /dev/null
+@@ -1,65 +0,0 @@
+-From 771472cfdaeebc0d89a9cc46e249f8891a6b29cd Mon Sep 17 00:00:00 2001
+-From: Ben Darnell <ben@bendarnell.com>
+-Date: Wed, 10 Dec 2025 10:55:02 -0500
+-Subject: [PATCH] httputil: Fix quadratic behavior in _parseparam
+-
+-Prior to this change, _parseparam had O(n^2) behavior when parsing
+-certain inputs, which could be a DoS vector. This change adapts
+-logic from the equivalent function in the python standard library
+-in https://github.com/python/cpython/pull/136072/files
+-
+-CVE: CVE-2025-67725
+-CVE: CVE-2025-67726
+-Upstream: https://github.com/tornadoweb/tornado/commit/771472cfdaeebc0d89a9cc46e249f8891a6b29cd
+-Signed-off-by: Thomas Perale <thomas.perale@mind.be>
+----
+- tornado/httputil.py           | 29 ++++++++++++++++++++++-------
+- tornado/test/httputil_test.py | 23 +++++++++++++++++++++++
+- 2 files changed, 45 insertions(+), 7 deletions(-)
+-
+-diff --git a/tornado/httputil.py b/tornado/httputil.py
+-index 1c48db414..7fa30975d 100644
+---- a/tornado/httputil.py
+-+++ b/tornado/httputil.py
+-@@ -1094,19 +1094,34 @@ def parse_response_start_line(line: str) -> ResponseStartLine:
+- # It has also been modified to support valueless parameters as seen in
+- # websocket extension negotiations, and to support non-ascii values in
+- # RFC 2231/5987 format.
+-+#
+-+# _parseparam has been further modified with the logic from
+-+# https://github.com/python/cpython/pull/136072/files
+-+# to avoid quadratic behavior when parsing semicolons in quoted strings.
+-+#
+-+# TODO: See if we can switch to email.message.Message for this functionality.
+-+# This is the suggested replacement for the cgi.py module now that cgi has
+-+# been removed from recent versions of Python.  We need to verify that
+-+# the email module is consistent with our existing behavior (and all relevant
+-+# RFCs for multipart/form-data) before making this change.
+- 
+- 
+- def _parseparam(s: str) -> Generator[str, None, None]:
+--    while s[:1] == ";":
+--        s = s[1:]
+--        end = s.find(";")
+--        while end > 0 and (s.count('"', 0, end) - s.count('\\"', 0, end)) % 2:
+--            end = s.find(";", end + 1)
+-+    start = 0
+-+    while s.find(";", start) == start:
+-+        start += 1
+-+        end = s.find(";", start)
+-+        ind, diff = start, 0
+-+        while end > 0:
+-+            diff += s.count('"', ind, end) - s.count('\\"', ind, end)
+-+            if diff % 2 == 0:
+-+                break
+-+            end, ind = ind, s.find(";", end + 1)
+-         if end < 0:
+-             end = len(s)
+--        f = s[:end]
+-+        f = s[start:end]
+-         yield f.strip()
+--        s = s[end:]
+-+        start = end
+- 
+- 
+- def _parse_header(line: str) -> Tuple[str, Dict[str, str]]:
+diff --git a/package/python-tornado/python-tornado.hash b/package/python-tornado/python-tornado.hash
+index a7ba8f8..028282c 100644
+--- a/package/python-tornado/python-tornado.hash
++++ b/package/python-tornado/python-tornado.hash
+@@ -1,5 +1,5 @@
+ # md5, sha256 from https://pypi.org/pypi/tornado/json
+-md5  c3a490d9cea9360ecd0805e4c2d1e87e  tornado-6.4.2.tar.gz
+-sha256  92bad5b4746e9879fd7bf1eb21dce4e3fc5128d71601f80005afa39237ad620b  tornado-6.4.2.tar.gz
++md5  95675a516216d13f4226fc84a8e7c2fe  tornado-6.5.8.tar.gz
++sha256  9452e1b208a8bd771e2cb1f2ff564985b9b214bdebbe622793e1799e0a6bd23f  tornado-6.5.8.tar.gz
+ # Locally computed sha256 checksums
+ sha256  cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  LICENSE
+diff --git a/package/python-tornado/python-tornado.mk b/package/python-tornado/python-tornado.mk
+index 3e0b794..fa9a7e7 100644
+--- a/package/python-tornado/python-tornado.mk
++++ b/package/python-tornado/python-tornado.mk
+@@ -4,22 +4,14 @@
+ #
+ ################################################################################
+ 
+-PYTHON_TORNADO_VERSION = 6.4.2
++PYTHON_TORNADO_VERSION = 6.5.8
+ PYTHON_TORNADO_SOURCE = tornado-$(PYTHON_TORNADO_VERSION).tar.gz
+-PYTHON_TORNADO_SITE = https://files.pythonhosted.org/packages/59/45/a0daf161f7d6f36c3ea5fc0c2de619746cc3dd4c76402e9db545bd920f63
++PYTHON_TORNADO_SITE = https://files.pythonhosted.org/packages/10/d3/343e5bb989d6515b1646cf3d40135d73f3d5e45339bded401b56cdac24dd
+ PYTHON_TORNADO_LICENSE = Apache-2.0
+ PYTHON_TORNADO_LICENSE_FILES = LICENSE
+ PYTHON_TORNADO_CPE_ID_VENDOR = tornadoweb
+ PYTHON_TORNADO_CPE_ID_PRODUCT = tornado
+ PYTHON_TORNADO_SETUP_TYPE = setuptools
+ 
+-# 0001-httputil-raise-errors-instead-of-logging-in.patch
+-PYTHON_TORNADO_IGNORE_CVES += CVE-2025-47287
+-
+-# 0002-web-Harden-against-invalid-HTTP-reason-phrases.patch
+-PYTHON_TORNADO_IGNORE_CVES += CVE-2025-67724
+-
+-# 0003-httputil-Fix-quadratic-behavior-in-parseparam.patch
+-PYTHON_TORNADO_IGNORE_CVES += CVE-2025-67725 CVE-2025-67726
+ 
+ $(eval $(python-package))
+diff --git a/package/python-urllib3/python-urllib3.hash b/package/python-urllib3/python-urllib3.hash
+index 92425d1..524de89 100644
+--- a/package/python-urllib3/python-urllib3.hash
++++ b/package/python-urllib3/python-urllib3.hash
+@@ -1,5 +1,5 @@
+ # md5, sha256 from https://pypi.org/pypi/urllib3/json
+-md5  e79707b798a66c8165c9c441440f4e80  urllib3-2.7.0.tar.gz
+-sha256  231e0ec3b63ceb14667c67be60f2f2c40a518cb38b03af60abc813da26505f4c  urllib3-2.7.0.tar.gz
++md5  e8ed250b4d520f9e3c0df3165953aa94  urllib3-2.8.0.tar.gz
++sha256  63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63  urllib3-2.8.0.tar.gz
+ # Locally computed sha256 checksums
+ sha256  130e3a64d5fdd5d096a752694634a7d9df284469de86e5732100268041e3d686  LICENSE.txt
+diff --git a/package/python-urllib3/python-urllib3.mk b/package/python-urllib3/python-urllib3.mk
+index 8e59881..ae0f4f4 100644
+--- a/package/python-urllib3/python-urllib3.mk
++++ b/package/python-urllib3/python-urllib3.mk
+@@ -4,9 +4,9 @@
+ #
+ ################################################################################
+ 
+-PYTHON_URLLIB3_VERSION = 2.7.0
++PYTHON_URLLIB3_VERSION = 2.8.0
+ PYTHON_URLLIB3_SOURCE = urllib3-$(PYTHON_URLLIB3_VERSION).tar.gz
+-PYTHON_URLLIB3_SITE = https://files.pythonhosted.org/packages/53/0c/06f8b233b8fd13b9e5ee11424ef85419ba0d8ba0b3138bf360be2ff56953
++PYTHON_URLLIB3_SITE = https://files.pythonhosted.org/packages/e3/05/b17359e1cefb4f909b5e40b1b90a496d987258916dbbf88e842c729f510e
+ PYTHON_URLLIB3_LICENSE = MIT
+ PYTHON_URLLIB3_LICENSE_FILES = LICENSE.txt
+ PYTHON_URLLIB3_CPE_ID_VENDOR = python

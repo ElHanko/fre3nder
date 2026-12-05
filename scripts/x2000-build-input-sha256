@@ -19,6 +19,7 @@ BUILD_INPUTS = (
     "patches/buildroot",
     "patches/kernel",
     "patches/klipper",
+    "patches/python-pillow",
     "scripts/build-x2000",
     "scripts/build-x2000-buildroot",
     "scripts/build-x2000-fre3nderscreen",
