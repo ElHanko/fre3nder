@@ -37381,7 +37381,7 @@ index 0000000000000000000000000000000000000000..1cc42cd8a3e66fb721673f3cfead2804
 +obj-$(CONFIG_INGENIC_INTC_CHIP)         += irq-ingenic-chip.o
 diff --git a/module_drivers/drivers/irqchip/irq-ingenic-chip.c b/module_drivers/drivers/irqchip/irq-ingenic-chip.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..4abc8ecc4681b58f0a8ea873d9c66a7d6dda0737
+index 0000000000000000000000000000000000000000..5add7f0acb393d3ed35cfbf74bc23089985b70f0
 --- /dev/null
 +++ b/module_drivers/drivers/irqchip/irq-ingenic-chip.c
 @@ -0,0 +1,557 @@
@@ -37761,14 +37761,14 @@ index 0000000000000000000000000000000000000000..4abc8ecc4681b58f0a8ea873d9c66a7d
 +		if (index % 2) {
 +			cpu_intc_map[index / 2].dev_base = (unsigned int)iobase + pv;
 +		} else {
++			if (index / 2 >= ARRAY_SIZE(cpu_intc_map)) {
++				printk("parse cpu-intc-iomap, intc define in dt is too large!\n");
++				break;
++			}
 +			cpu_intc_map[index / 2].cpu_num = pv;
 +		}
 +
 +		index ++;
-+		if (index > NR_CPUS * 2 - 1) {
-+			printk("parse cpu-intc-iomap, intc define in dt is too large!\n");
-+			break;
-+		}
 +	}
 +
 +	core_irq_setup(irq_chips);
