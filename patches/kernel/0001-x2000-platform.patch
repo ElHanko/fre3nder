@@ -31195,10 +31195,10 @@ index 0000000000000000000000000000000000000000..d01dcc9218f564e085e147c8daf13112
 +#endif
 diff --git a/module_drivers/drivers/clk/ingenic-v2/clk-div.c b/module_drivers/drivers/clk/ingenic-v2/clk-div.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..607955f255ed66290fb21f1eec680f45c1f60a61
+index 0000000000000000000000000000000000000000..8364fd92307bf7d6a7af0dd6d1497e384b75ef83
 --- /dev/null
 +++ b/module_drivers/drivers/clk/ingenic-v2/clk-div.c
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,257 @@
 +#include <linux/clk.h>
 +#include <linux/clk-provider.h>
 +#include <linux/io.h>
@@ -31340,18 +31340,19 @@ index 0000000000000000000000000000000000000000..607955f255ed66290fb21f1eec680f45
 +{
 +	struct clk_cgu_divider *cgu_div = to_clk_cgu_divider(hw);
 +	unsigned long flags = 0;
++	int ret;
 +
 +	if (cgu_div->lock) {
 +		spin_lock_irqsave(cgu_div->lock, flags);
 +	}
 +
-+	cgu_divider_enable(cgu_div);
++	ret = cgu_divider_enable(cgu_div);
 +
 +	if (cgu_div->lock) {
 +		spin_unlock_irqrestore(cgu_div->lock, flags);
 +	}
 +
-+	return 0;
++	return ret;
 +}
 +
 +static struct clk_ops clk_cgu_divider_ops = {
