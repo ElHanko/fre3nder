@@ -225,7 +225,7 @@ prepare_source() {
 	"$git_cmd" -C "$source" \
 		-c commit.gpgsign=false \
 		commit \
-		-m 'fre3nder: apply F005 production patches' \
+		-m "fre3nder: apply F005 production patches ($project_version)" \
 		>/dev/null
 
 	[ -z "$("$git_cmd" -C "$source" status --porcelain=v1)" ] ||
