@@ -31480,7 +31480,7 @@ index 0000000000000000000000000000000000000000..56d180842e5ae52e40c4be707c2760f3
 +#endif /* __SAMSUNG_CLK_PLL_H */
 diff --git a/module_drivers/drivers/clk/ingenic-v2/clk-pll-v1.c b/module_drivers/drivers/clk/ingenic-v2/clk-pll-v1.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..d4eb262dfbac57e3415002a2e451d75f6fe64192
+index 0000000000000000000000000000000000000000..8fb858a27f3150e1811b8eac92800815a1c7e1e8
 --- /dev/null
 +++ b/module_drivers/drivers/clk/ingenic-v2/clk-pll-v1.c
 @@ -0,0 +1,190 @@
@@ -31638,7 +31638,7 @@ index 0000000000000000000000000000000000000000..d4eb262dfbac57e3415002a2e451d75f
 +			len++;
 +		}
 +
-+		pll->rate_count = len - 1;
++		pll->rate_count = len;
 +		pll->rate_table = kmemdup(pll_clk->rate_table,
 +		                          pll->rate_count *
 +		                          sizeof(struct ingenic_pll_rate_table),
@@ -32162,10 +32162,10 @@ index 0000000000000000000000000000000000000000..03143ff82901d48fe283867d8734cd7d
 +#endif
 diff --git a/module_drivers/drivers/clk/ingenic-v2/clk-x2000.c b/module_drivers/drivers/clk/ingenic-v2/clk-x2000.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..1f1d4bedc8586386b62b6b1ccccb8f7a48da66c2
+index 0000000000000000000000000000000000000000..9eda6b7afd55f64925dbf0938166b508c420cb62
 --- /dev/null
 +++ b/module_drivers/drivers/clk/ingenic-v2/clk-x2000.c
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,376 @@
 +#include <linux/slab.h>
 +#include <linux/clk-provider.h>
 +#include <linux/of.h>
@@ -32197,6 +32197,7 @@ index 0000000000000000000000000000000000000000..1f1d4bedc8586386b62b6b1ccccb8f7a
 +	PLL_RATE(800000000, 199, 2, 2),
 +	PLL_RATE(600000000, 49, 0, 2),
 +	PLL_RATE(300000000, 49, 0, 3),
++	{ }
 +};
 +
 +/*PLL HWDESC*/
