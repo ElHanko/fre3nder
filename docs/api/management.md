@@ -83,6 +83,37 @@ Example shape:
 }
 ```
 
+### `GET /fre3nder/api/v1/network/status`
+
+Returns `operation: network-status` and a compact read-only link snapshot for
+Fre3nderScreen. This local Unix-socket endpoint accepts UID 0 or the protected
+Screen peer using the existing local authorization. It is not exposed by the
+Maintenance Web proxy.
+
+```json
+{
+  "api_version": 1,
+  "ok": true,
+  "operation": "network-status",
+  "network": {
+    "lan": {"present": false, "connected": false},
+    "wlan": {"present": true, "connected": true, "signal_dbm": -65}
+  }
+}
+```
+
+`present` describes physical Linux network interfaces, including interfaces
+that are administratively down. Loopback and virtual interfaces are excluded.
+`connected` describes an observed carrier, not DHCP, routing or Internet
+reachability. Both kinds may be connected simultaneously. An unavailable
+observation is `null`, distinct from `false`.
+
+WLAN `signal_dbm` is the strongest valid negative dBm reading among connected
+physical WLAN interfaces, or `null` when unavailable or disconnected. Signal
+readings are taken from `/proc/net/wireless`; the endpoint only reads sysfs and
+procfs and never runs a subprocess or changes interface state. It does not
+alter the existing `/system` or `/system/details` response contracts.
+
 ### `GET /fre3nder/api/v1/system/details`
 
 Returns `operation: system-details` and a read-only `system` snapshot for the

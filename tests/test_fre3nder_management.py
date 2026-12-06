@@ -297,6 +297,29 @@ class ManagementApiTests(unittest.TestCase):
             status, _ = self.request("POST", "/fre3nder/api/v1/system/details")
             self.assertEqual(status, 404)
 
+    def test_network_status_is_read_only_and_local(self):
+        path = "/fre3nder/api/v1/network/status"
+        network = {"lan": {"present": False, "connected": False},
+                   "wlan": {"present": True, "connected": True, "signal_dbm": -65}}
+        with patch.object(self.daemon, "mutation_uids", return_value={0}), \
+                patch.object(self.daemon.system_info, "network_status", return_value=network) as snapshot:
+            with patch.object(self.daemon.Handler, "peer_uid", return_value=41001), \
+                    patch.object(self.daemon.Handler, "is_screen_peer", return_value=False):
+                status, _ = self.request("GET", path)
+                self.assertEqual(status, 403)
+            snapshot.assert_not_called()
+            for uid, screen in ((0, False), (41001, True)):
+                with patch.object(self.daemon.Handler, "peer_uid", return_value=uid), \
+                        patch.object(self.daemon.Handler, "is_screen_peer", return_value=screen):
+                    status, body = self.request("GET", path)
+                    self.assertEqual(status, 200, body)
+                    self.assertEqual(json.loads(body), {
+                        "api_version": 1, "ok": True, "operation": "network-status", "network": network,
+                    })
+                    status, _ = self.request("POST", path)
+                    self.assertEqual(status, 404)
+            self.assertEqual(snapshot.call_count, 2)
+
     def test_enable_disable_is_persistent_and_refreshes_web(self):
         status, body = self.request(
             "POST",

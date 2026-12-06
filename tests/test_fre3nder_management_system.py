@@ -137,6 +137,52 @@ class SystemInformationTests(unittest.TestCase):
         self.assertIsNone(network["default_ipv4_route"], "equal routes do not identify one active interface")
         self.assertIsNone(network["interfaces"][0]["addresses"])
 
+    def test_network_status_uses_physical_links_and_wireless_rssi(self):
+        import shutil
+
+        net = self.root / "sys/class/net"
+        for name in ("eth0", "wlan0", "veth0"):
+            self.write(f"sys/class/net/{name}/type", "1\n")
+            self.write(f"sys/class/net/{name}/operstate", "up\n")
+            self.write(f"sys/class/net/{name}/carrier", "1\n")
+        for name in ("eth0", "wlan0"):
+            (net / name / "device").mkdir()
+        (net / "wlan0/phy80211").mkdir()
+        self.write("sys/class/net/lo/type", "772\n")
+        wireless = self.write("proc/net/wireless", "wlan0: 0000 43. -67. -256 0 0 0 0 0 0\n")
+        with patch.object(self.info.subprocess, "run") as run:
+            self.assertEqual(self.info.network_status(), {
+                "lan": {"present": True, "connected": True},
+                "wlan": {"present": True, "connected": True, "signal_dbm": -67},
+            })
+            shutil.rmtree(net / "eth0")
+            self.assertEqual(self.info.network_status()["lan"], {"present": False, "connected": False})
+            self.write("sys/class/net/eth1/type", "1\n")
+            self.write("sys/class/net/eth1/operstate", "down\n")
+            (net / "eth1/device").mkdir()
+            self.assertEqual(self.info.network_status()["lan"], {"present": True, "connected": False})
+            for level in ("0", "-256", "invalid"):
+                wireless.write_text(f"wlan0: 0000 43. {level} -256 0 0 0 0 0 0\n")
+                self.assertEqual(self.info.network_status()["wlan"], {
+                    "present": True, "connected": True, "signal_dbm": None,
+                })
+            wireless.write_text("wlan0: 0000 43. -67. -256 0 0 0 0 0 0\n")
+            self.write("sys/class/net/wlan0/operstate", "down\n")
+            (net / "wlan0/carrier").unlink()
+            self.assertEqual(self.info.network_status()["wlan"], {
+                "present": True, "connected": False, "signal_dbm": None,
+            })
+            shutil.rmtree(net / "wlan0")
+            self.assertEqual(self.info.network_status()["wlan"], {
+                "present": False, "connected": False, "signal_dbm": None,
+            })
+            shutil.rmtree(net)
+            self.assertEqual(self.info.network_status(), {
+                "lan": {"present": None, "connected": None},
+                "wlan": {"present": None, "connected": None, "signal_dbm": None},
+            })
+            run.assert_not_called()
+
     def test_usb_topology_and_interface_driver_without_serials(self):
         self.write("sys/bus/usb/devices/usb1/product", "Fixture USB bus\n")
         self.write("sys/bus/usb/devices/1-1.2/product", "Fixture camera\n")

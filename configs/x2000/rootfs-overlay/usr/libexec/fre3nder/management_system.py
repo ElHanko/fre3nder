@@ -159,19 +159,66 @@ def addresses():
     return found
 
 
-def network():
+def network_links(physical_only=False):
     entries = children(SYS / "class/net")
-    ips = addresses()
-    interfaces = None if entries is None else []
-    for entry in entries or []:
+    if entries is None:
+        return None
+    interfaces = []
+    for entry in entries:
         if text(entry / "type") != "1":
+            continue
+        if physical_only and not (entry / "device").is_dir():
             continue
         interfaces.append({
             "name": entry.name, "kind": "wlan" if (entry / "wireless").is_dir() or (entry / "phy80211").is_dir() else "ethernet",
             "state": text(entry / "operstate"),
             "carrier": {"0": False, "1": True}.get(text(entry / "carrier")),
-            "addresses": ips.get(entry.name) if ips is not None else None,
         })
+    return interfaces
+
+
+def wireless_signals():
+    signals = {}
+    for line in (text(PROC / "net/wireless") or "").splitlines():
+        name, separator, values = line.partition(":")
+        fields = values.split()
+        if not separator or len(fields) < 3:
+            continue
+        # Wireless Extensions prints a trailing dot for updated values.
+        try:
+            level = int(fields[2].removesuffix("."))
+        except ValueError:
+            continue
+        if -127 <= level < 0:
+            signals[name.strip()] = level
+    return signals
+
+
+def network_status():
+    interfaces = network_links(physical_only=True)
+    signals = wireless_signals()
+    result = {}
+    for key, kind in (("lan", "ethernet"), ("wlan", "wlan")):
+        links = [link for link in interfaces or [] if link["kind"] == kind]
+        active = [link for link in links if link["carrier"] is True]
+        unknown = any(link["carrier"] is None and link["state"] != "down" for link in links)
+        result[key] = {
+            "present": bool(links) if interfaces is not None else None,
+            "connected": True if active else (None if interfaces is None or unknown else False),
+        }
+        if key == "wlan":
+            result[key]["signal_dbm"] = max(
+                (signals[link["name"]] for link in active if link["name"] in signals),
+                default=None,
+            )
+    return result
+
+
+def network():
+    interfaces = network_links()
+    ips = addresses()
+    for entry in interfaces or []:
+        entry["addresses"] = ips.get(entry["name"]) if ips is not None else None
     route_text = text(PROC / "net/route")
     routes = None if route_text is None else []
     for line in (route_text or "").splitlines()[1:]:

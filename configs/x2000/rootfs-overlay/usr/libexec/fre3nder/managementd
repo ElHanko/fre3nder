@@ -907,6 +907,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_json(200, response("system-details", system=system_info.snapshot(
                     VERSION_FILE, ROOT_STATUS, maintenance_enabled, WEB_STATUS, execution)))
                 return
+            if self.path == "/fre3nder/api/v1/network/status":
+                self.require_admin()
+                self.send_json(200, response("network-status", network=system_info.network_status()))
+                return
             if self.path == "/fre3nder/api/v1/apps/status":
                 self.require_screen_or_web_session()
                 self.send_json(200, response("apps-status", apps=apps.overview()))
