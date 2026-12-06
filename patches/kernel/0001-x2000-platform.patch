@@ -31480,7 +31480,7 @@ index 0000000000000000000000000000000000000000..56d180842e5ae52e40c4be707c2760f3
 +#endif /* __SAMSUNG_CLK_PLL_H */
 diff --git a/module_drivers/drivers/clk/ingenic-v2/clk-pll-v1.c b/module_drivers/drivers/clk/ingenic-v2/clk-pll-v1.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..8fb858a27f3150e1811b8eac92800815a1c7e1e8
+index 0000000000000000000000000000000000000000..948760484e409d6ad54db8c1eb611f00fc90146e
 --- /dev/null
 +++ b/module_drivers/drivers/clk/ingenic-v2/clk-pll-v1.c
 @@ -0,0 +1,190 @@
@@ -31612,7 +31612,7 @@ index 0000000000000000000000000000000000000000..8fb858a27f3150e1811b8eac92800815
 +{
 +	struct ingenic_clk_pll *pll;
 +	struct clk *clk;
-+	struct clk_init_data init;
++	struct clk_init_data init = {};
 +	int ret, len;
 +
 +	pll = kzalloc(sizeof(*pll), GFP_KERNEL);
@@ -31623,7 +31623,7 @@ index 0000000000000000000000000000000000000000..8fb858a27f3150e1811b8eac92800815
 +	}
 +
 +	init.name = pll_clk->dev_name;
-+	//  init.flags = pll_clk->flags;
++	init.flags = pll_clk->flags;
 +	init.parent_names = &pll_clk->parent_name;
 +	init.num_parents = 1;
 +	init.ops = &ingenic_v1_pll_clk_ops;
