@@ -33921,7 +33921,7 @@ index 0000000000000000000000000000000000000000..c1f1b7820d8e9ea0eef691bc9001a891
 +obj-$(CONFIG_CLKSRC_INGENIC_CORE_OST)           += ingenic_core_ost.o
 diff --git a/module_drivers/drivers/clocksource/ingenic_core_ost.c b/module_drivers/drivers/clocksource/ingenic_core_ost.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..acce90baab38149fe54c522f9d53c74b4edb2760
+index 0000000000000000000000000000000000000000..7c9b4bb0f694e6d417a300557a3b0402e63252dd
 --- /dev/null
 +++ b/module_drivers/drivers/clocksource/ingenic_core_ost.c
 @@ -0,0 +1,551 @@
@@ -34434,13 +34434,13 @@ index 0000000000000000000000000000000000000000..acce90baab38149fe54c522f9d53c74b
 +		if (index % 2) {
 +			cpu_ost_map[index / 2].dev_base = (unsigned int)core_iobase + pv;
 +		} else {
++			if (index / 2 >= ARRAY_SIZE(cpu_ost_map)) {
++				printk("parse cpu-ost-iomap, ost number define in dt is too large!\n");
++				break;
++			}
 +			cpu_ost_map[index / 2].cpu_num = pv;
 +		}
 +		index ++;
-+		if (index > NR_CPUS * 2 - 1) {
-+			printk("parse cpu-ost-iomap, ost number define in dt is too large!\n");
-+			break;
-+		}
 +	}
 +
 +	ext_clk = clk_get(NULL, "ext");
