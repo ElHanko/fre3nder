@@ -37381,10 +37381,10 @@ index 0000000000000000000000000000000000000000..1cc42cd8a3e66fb721673f3cfead2804
 +obj-$(CONFIG_INGENIC_INTC_CHIP)         += irq-ingenic-chip.o
 diff --git a/module_drivers/drivers/irqchip/irq-ingenic-chip.c b/module_drivers/drivers/irqchip/irq-ingenic-chip.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..0ea31b4d4d5a13be9bcd483ec9ffd41ae029fd40
+index 0000000000000000000000000000000000000000..4abc8ecc4681b58f0a8ea873d9c66a7d6dda0737
 --- /dev/null
 +++ b/module_drivers/drivers/irqchip/irq-ingenic-chip.c
-@@ -0,0 +1,544 @@
+@@ -0,0 +1,557 @@
 +/*
 + * Copyright (C) 2017 Ingenic Semiconductor Co., Ltd.
 + *
@@ -37591,6 +37591,9 @@ index 0000000000000000000000000000000000000000..0ea31b4d4d5a13be9bcd483ec9ffd41a
 +
 +	//      printk("########%s, %d, dest->bits %lx, cpu_online_mask->bits: %lx\n", __func__, __LINE__, dest->bits[0], cpu_online_mask->bits[0]);
 +
++	if (cpu >= nr_cpu_ids)
++		return -EINVAL;
++
 +	irq_lock(chip);
 +
 +	cpumask_and(&chip->affinity[hwirq], dest, cpu_online_mask);
@@ -37608,6 +37611,7 @@ index 0000000000000000000000000000000000000000..0ea31b4d4d5a13be9bcd483ec9ffd41a
 +		writel(bit, prev_iobase + PART_OFF * group + IMSR_OFF);
 +	}
 +	chip->intc_num[hwirq] = cpu;
++	irq_data_update_effective_affinity(data, cpumask_of(cpu));
 +
 +	irq_unlock(chip);
 +
@@ -37709,9 +37713,12 @@ index 0000000000000000000000000000000000000000..0ea31b4d4d5a13be9bcd483ec9ffd41a
 +static int ingenic_irq_domain_map(struct irq_domain *d, unsigned int irq,
 +                                  irq_hw_number_t hw)
 +{
++	struct irq_chip_data *chip = d->host_data;
 +
-+	irq_set_chip_data(irq, (void *)d->host_data);
++	irq_set_chip_data(irq, chip);
 +	irq_set_chip_and_handler(irq, &xburst2_irq_chip, handle_level_irq);
++	irq_data_update_effective_affinity(irq_get_irq_data(irq),
++					   cpumask_of(chip->intc_num[hw]));
 +
 +	return 0;
 +}
@@ -37840,6 +37847,9 @@ index 0000000000000000000000000000000000000000..0ea31b4d4d5a13be9bcd483ec9ffd41a
 +			cpumask_and(&resp_mask, &chip->affinity[i], &chip->irq_idle_mask);
 +			for_each_cpu(resp_cpu, &resp_mask) {
 +				if (resp_cpu != cpu) {
++					struct irq_data *data;
++
++					data = irq_get_irq_data(i + IRQ_INTC_BASE);
 +					//printk("migrate irq from cpu[%d] to cpu[%d], i: %d\n", cpu, resp_cpu, i);
 +					iobase = chip->iobase[resp_cpu];
 +					if (!(readl(prev_iobase + PART_OFF * group + IMR_OFF) & bit)) {
@@ -37850,6 +37860,9 @@ index 0000000000000000000000000000000000000000..0ea31b4d4d5a13be9bcd483ec9ffd41a
 +					}
 +					cpumask_clear_cpu(resp_cpu, &chip->irq_idle_mask);
 +					chip->intc_num[i] = resp_cpu;
++					if (data)
++						irq_data_update_effective_affinity(data,
++									   cpumask_of(resp_cpu));
 +					break;
 +				}
 +			}
