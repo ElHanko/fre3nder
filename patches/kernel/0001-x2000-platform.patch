@@ -1520,10 +1520,10 @@ index be1b049d856fb4918451e8b3467b3e382af4d0ac..550d86235e895a9893c46a98fe598ff8
  	BUILD_HANDLER gsexc gsexc gsexc silent		/* #16 */
  	BUILD_HANDLER msa msa sti silent		/* #21 */
 diff --git a/arch/mips/kernel/idle.c b/arch/mips/kernel/idle.c
-index 80e8a04a642e05a69c13b88c66b82d23c369055e..759b4c49124c4aa5743aabcb7ad22cf941d595cb 100644
+index 80e8a04a642e05a69c13b88c66b82d23c369055e..0047ca38bc3507d19e24fbdf6baf80af948e2ffd 100644
 --- a/arch/mips/kernel/idle.c
 +++ b/arch/mips/kernel/idle.c
-@@ -52,6 +52,19 @@ void __cpuidle r4k_wait_irqoff(void)
+@@ -52,6 +52,18 @@ void __cpuidle r4k_wait_irqoff(void)
  		"	.set	pop		\n");
  }
  
@@ -1537,13 +1537,12 @@ index 80e8a04a642e05a69c13b88c66b82d23c369055e..759b4c49124c4aa5743aabcb7ad22cf9
 +		"       sync                    \n"
 +		"       wait                    \n"
 +		"       .set    pop             \n");
-+	raw_local_irq_enable();
 +}
 +
  /*
   * The RM7000 variant has to handle erratum 38.	 The workaround is to not
   * have any pending stores when the WAIT instruction is executed.
-@@ -156,10 +169,13 @@ void __init check_wait(void)
+@@ -156,10 +168,13 @@ void __init check_wait(void)
  	case CPU_CAVIUM_OCTEON_PLUS:
  	case CPU_CAVIUM_OCTEON2:
  	case CPU_CAVIUM_OCTEON3:
