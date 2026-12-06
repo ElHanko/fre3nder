@@ -24,6 +24,7 @@ camera, sensors, MCU protocols, bootloader, and other platform details.
   [kernel-port plan](docs/x2000-kernel-port-plan.md).
 - [November 2026 kernel audit](docs/x2000-kernel-audit-2026-11.md) and
   [integrated fixes and validation](docs/x2000-kernel-fix-integration-2026-11.md).
+- [XBurst-II floating-point stress investigation, December 2026](docs/x2000-fpu-investigation-2026-12.md).
 - [Required kernel delta](docs/x2000-fre3nder-required-kernel-delta.md),
   [clean-port implementation](docs/x2000-clean-port-implementation-plan.md) and
   [patch workflow](docs/x2000-clean-port-patch-workflow.md).
