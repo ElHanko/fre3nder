@@ -33921,10 +33921,10 @@ index 0000000000000000000000000000000000000000..c1f1b7820d8e9ea0eef691bc9001a891
 +obj-$(CONFIG_CLKSRC_INGENIC_CORE_OST)           += ingenic_core_ost.o
 diff --git a/module_drivers/drivers/clocksource/ingenic_core_ost.c b/module_drivers/drivers/clocksource/ingenic_core_ost.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..7c9b4bb0f694e6d417a300557a3b0402e63252dd
+index 0000000000000000000000000000000000000000..a17de5c4d2d827898c2e9b041a16f986b86c0cf6
 --- /dev/null
 +++ b/module_drivers/drivers/clocksource/ingenic_core_ost.c
-@@ -0,0 +1,551 @@
+@@ -0,0 +1,556 @@
 +/*
 + * Setting up the xburst2 system ost, including:
 + *      ---->   core system ost;
@@ -34414,14 +34414,19 @@ index 0000000000000000000000000000000000000000..7c9b4bb0f694e6d417a300557a3b0402
 +	int index = 0;
 +
 +	g_iobase = of_io_request_and_map(np, 0, "ost");
-+	if (g_iobase == NULL) {
++	if (IS_ERR(g_iobase)) {
 +		pr_err("Failed to map global clocksource iobase!\n");
-+		return -EINVAL;
++		return PTR_ERR(g_iobase);
 +	}
 +	core_iobase = of_io_request_and_map(np, 1, "core-ost");
-+	if (core_iobase == NULL) {
++	if (IS_ERR(core_iobase)) {
++		struct resource res;
++
 +		pr_err("Failed to map core clockevent iobase!\n");
-+		return -EINVAL;
++		iounmap(g_iobase);
++		if (!of_address_to_resource(np, 0, &res))
++			release_mem_region(res.start, resource_size(&res));
++		return PTR_ERR(core_iobase);
 +	}
 +
 +	irq = of_irq_get_byname(np, "sys_ost");
