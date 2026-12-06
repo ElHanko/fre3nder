@@ -32162,10 +32162,10 @@ index 0000000000000000000000000000000000000000..03143ff82901d48fe283867d8734cd7d
 +#endif
 diff --git a/module_drivers/drivers/clk/ingenic-v2/clk-x2000.c b/module_drivers/drivers/clk/ingenic-v2/clk-x2000.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..9eda6b7afd55f64925dbf0938166b508c420cb62
+index 0000000000000000000000000000000000000000..013b10349dd3fd21afa69f2e2a24efc4bec9de33
 --- /dev/null
 +++ b/module_drivers/drivers/clk/ingenic-v2/clk-x2000.c
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,377 @@
 +#include <linux/slab.h>
 +#include <linux/clk-provider.h>
 +#include <linux/of.h>
@@ -32282,7 +32282,8 @@ index 0000000000000000000000000000000000000000..9eda6b7afd55f64925dbf0938166b508
 + *      DIV
 + ********************************************************************************/
 +
-+static struct clk_div_table x2000_clk_div_table[256] = {};
++/* The final zero divisor terminates the divider table. */
++static struct clk_div_table x2000_clk_div_table[256 + 1] = {};
 +
 +static struct ingenic_div_clock x2000_div_clks[] __initdata = {
 +	DIV(CLK_DIV_DDR,        "div_ddr",      "mux_ddr",      CPM_DDRCDR, 4,  0, NULL),
@@ -32436,7 +32437,7 @@ index 0000000000000000000000000000000000000000..9eda6b7afd55f64925dbf0938166b508
 +static void clk_div_table_generate(void)
 +{
 +	int i;
-+	for (i = 0; i < ARRAY_SIZE(x2000_clk_div_table); i++) {
++	for (i = 0; i < ARRAY_SIZE(x2000_clk_div_table) - 1; i++) {
 +		x2000_clk_div_table[i].val = i;
 +		x2000_clk_div_table[i].div = (i + 1) * 4;
 +	}
