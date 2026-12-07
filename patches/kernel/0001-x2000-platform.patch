@@ -6164,10 +6164,10 @@ index 0000000000000000000000000000000000000000..11b61d9e4c79724f3c6aa8b1f00101d7
 +#endif
 diff --git a/arch/mips/xburst2/soc-x2000/include/soc/pm_fastboot.h b/arch/mips/xburst2/soc-x2000/include/soc/pm_fastboot.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..2bf0cad9d73c57f2cca011559d11f9bdd0b714d6
+index 0000000000000000000000000000000000000000..b8cc0c531594a97d0ef61ae515e0e6b4d6846cf1
 --- /dev/null
 +++ b/arch/mips/xburst2/soc-x2000/include/soc/pm_fastboot.h
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,170 @@
 +#ifndef __PM_FASTBOOT_H__
 +#define __PM_FASTBOOT_H__
 +
@@ -6319,7 +6319,6 @@ index 0000000000000000000000000000000000000000..2bf0cad9d73c57f2cca011559d11f9bd
 +	unsigned int pimr;
 +	unsigned int mimr;
 +	unsigned int oimr;
-+	unsigned int dipr;
 +	unsigned int gdimr;
 +	unsigned int ldimr0;
 +	unsigned int ldimr1;
@@ -8222,10 +8221,10 @@ index 0000000000000000000000000000000000000000..d98232e7211cc414d138422afdb5cdb1
 +late_initcall(pm_init);
 diff --git a/arch/mips/xburst2/soc-x2000/pm_fastboot.c b/arch/mips/xburst2/soc-x2000/pm_fastboot.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..345ab68afbb450d9b51b62d2a032d3989ed434a7
+index 0000000000000000000000000000000000000000..87800d098ca7e3a850974471fd64355b5500c9c8
 --- /dev/null
 +++ b/arch/mips/xburst2/soc-x2000/pm_fastboot.c
-@@ -0,0 +1,489 @@
+@@ -0,0 +1,487 @@
 +#include <linux/init.h>
 +#include <linux/pm.h>
 +#include <linux/irq.h>
@@ -8374,10 +8373,9 @@ index 0000000000000000000000000000000000000000..345ab68afbb450d9b51b62d2a032d398
 +	ccu_regs->pimr = *(volatile unsigned int *)0xb2200120;
 +	ccu_regs->mimr = *(volatile unsigned int *)0xb2200160;
 +	ccu_regs->oimr = *(volatile unsigned int *)0xb22001a0;
-+	ccu_regs->dipr = *(volatile unsigned int *)0xb22001c0;
 +	ccu_regs->gdimr = *(volatile unsigned int *)0xb22001e0;
 +	ccu_regs->ldimr0 = *(volatile unsigned int *)0xb2200300;
-+	ccu_regs->ldimr1 = *(volatile unsigned int *)0xb2200332;
++	ccu_regs->ldimr1 = *(volatile unsigned int *)0xb2200320;
 +	ccu_regs->rer = *(volatile unsigned int *)0xb2200f00;
 +	ccu_regs->mbr0 = *(volatile unsigned int *)0xb2201000;
 +	ccu_regs->mbr1 = *(volatile unsigned int *)0xb2201004;
@@ -8394,10 +8392,9 @@ index 0000000000000000000000000000000000000000..345ab68afbb450d9b51b62d2a032d398
 +	*(volatile unsigned int *)0xb2200120 = ccu_regs->pimr;
 +	*(volatile unsigned int *)0xb2200160 = ccu_regs->mimr;
 +	*(volatile unsigned int *)0xb22001a0 = ccu_regs->oimr;
-+	*(volatile unsigned int *)0xb22001c0 = ccu_regs->dipr;
 +	*(volatile unsigned int *)0xb22001e0 = ccu_regs->gdimr;
 +	*(volatile unsigned int *)0xb2200300 = ccu_regs->ldimr0;
-+	*(volatile unsigned int *)0xb2200332 = ccu_regs->ldimr1;
++	*(volatile unsigned int *)0xb2200320 = ccu_regs->ldimr1;
 +	*(volatile unsigned int *)0xb2200f00 = ccu_regs->rer;
 +	*(volatile unsigned int *)0xb2201000 = ccu_regs->mbr0;
 +	*(volatile unsigned int *)0xb2201004 = ccu_regs->mbr1;
