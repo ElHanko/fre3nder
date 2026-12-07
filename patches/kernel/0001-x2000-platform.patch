@@ -39318,10 +39318,10 @@ index 0000000000000000000000000000000000000000..bb822d8086952e6af4bf2bbf51a46aff
 +MODULE_LICENSE("GPL v2");
 diff --git a/module_drivers/drivers/mfd/ingenic_adc.h b/module_drivers/drivers/mfd/ingenic_adc.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..552468b1075b97295d72ae0884c6d615eee3ba7c
+index 0000000000000000000000000000000000000000..6489317f1365a83ccfbc199ed486009d6f895eeb
 --- /dev/null
 +++ b/module_drivers/drivers/mfd/ingenic_adc.h
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,324 @@
 +#ifndef __LINUX_INGENIC_ADC_H__
 +#define __LINUX_INGENIC_ADC_H__
 +
@@ -39619,6 +39619,9 @@ index 0000000000000000000000000000000000000000..552468b1075b97295d72ae0884c6d615
 +struct ingenic_adc_priv {
 +	unsigned int aux_channels;
 +};
++
++#define INGENIC_REG_ADC_ENABLE       0x00
++#define INGENIC_REG_ADC_STATUS       0x0c
 +
 +struct ingenic_adc {
 +	struct resource *mem;
