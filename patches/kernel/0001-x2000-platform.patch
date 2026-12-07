@@ -44881,10 +44881,10 @@ index 0000000000000000000000000000000000000000..69822206d0d4a10f027d667ba8dab05e
 +MODULE_ALIAS("platform:pinctrl");
 diff --git a/module_drivers/drivers/pinctrl/pinctrl-ingenic.h b/module_drivers/drivers/pinctrl/pinctrl-ingenic.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d1fd93c9902be902e376533ed732c90d0a370170
+index 0000000000000000000000000000000000000000..b45599a55ba456e7637138f5b11649a4a626fe08
 --- /dev/null
 +++ b/module_drivers/drivers/pinctrl/pinctrl-ingenic.h
-@@ -0,0 +1,449 @@
+@@ -0,0 +1,450 @@
 +/*
 + * pinctrl/ingenic/pinctrl-ingenic.c
 + *
@@ -45205,6 +45205,7 @@ index 0000000000000000000000000000000000000000..d1fd93c9902be902e376533ed732c90d
 +	u32             wakeup_bitmap;          /*bitmap of pins wakeup pins*/
 +	u32             irq_bitmap;             /*bitmap of pins irq pins*/
 +	u32             pm_irq_bitmap;          /*bitmap of pins used for irq sleep&resume*/
++	bool            pm_wake_enabled;
 +	u32             pm_bitmap[PM_STATE_CNT];    /*bitmap of pins used for sleep&resume*/
 +};
 +
