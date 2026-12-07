@@ -6164,10 +6164,10 @@ index 0000000000000000000000000000000000000000..11b61d9e4c79724f3c6aa8b1f00101d7
 +#endif
 diff --git a/arch/mips/xburst2/soc-x2000/include/soc/pm_fastboot.h b/arch/mips/xburst2/soc-x2000/include/soc/pm_fastboot.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7c9a4682dd883904e6e9eeb689cc12ac3a8cec83
+index 0000000000000000000000000000000000000000..2bf0cad9d73c57f2cca011559d11f9bdd0b714d6
 --- /dev/null
 +++ b/arch/mips/xburst2/soc-x2000/include/soc/pm_fastboot.h
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,171 @@
 +#ifndef __PM_FASTBOOT_H__
 +#define __PM_FASTBOOT_H__
 +
@@ -6333,11 +6333,10 @@ index 0000000000000000000000000000000000000000..7c9a4682dd883904e6e9eeb689cc12ac
 +};
 +
 +
-+void load_func_to_rtc_ram(void);
-+void soc_pm_fastboot_config(void);
++int soc_pm_fastboot_prepare(void);
++void soc_pm_fastboot_finish(void);
++int soc_pm_fastboot(void);
 +void soc_pm_wakeup_fastboot(void);
-+void sys_save(void);
-+void sys_restore(void);
 +
 +#endif
 diff --git a/arch/mips/xburst2/soc-x2000/include/soc/pm_sleep.h b/arch/mips/xburst2/soc-x2000/include/soc/pm_sleep.h
@@ -8223,10 +8222,10 @@ index 0000000000000000000000000000000000000000..d98232e7211cc414d138422afdb5cdb1
 +late_initcall(pm_init);
 diff --git a/arch/mips/xburst2/soc-x2000/pm_fastboot.c b/arch/mips/xburst2/soc-x2000/pm_fastboot.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..d8bbe0df61b9fae8f4f0c5cf75608f35f51b4e7d
+index 0000000000000000000000000000000000000000..345ab68afbb450d9b51b62d2a032d3989ed434a7
 --- /dev/null
 +++ b/arch/mips/xburst2/soc-x2000/pm_fastboot.c
-@@ -0,0 +1,508 @@
+@@ -0,0 +1,489 @@
 +#include <linux/init.h>
 +#include <linux/pm.h>
 +#include <linux/irq.h>
@@ -8413,38 +8412,23 @@ index 0000000000000000000000000000000000000000..d8bbe0df61b9fae8f4f0c5cf75608f35
 +
 +
 +
-+struct uart_regs *uart_regs;
-+struct ost_regs *ost_regs;
-+struct cpm_regs *cpm_regs;
-+struct ccu_regs *ccu_regs;
++static struct fastboot_state {
++	struct ost_regs ost;
++	struct cpm_regs cpm;
++	struct ccu_regs ccu;
++} *fastboot_state;
 +
-+void sys_save(void)
++int soc_pm_fastboot_prepare(void)
 +{
-+	uart_regs = kmalloc(sizeof(struct uart_regs), GFP_KERNEL);
-+	ost_regs = kmalloc(sizeof(struct ost_regs), GFP_KERNEL);
-+	cpm_regs = kmalloc(sizeof(struct cpm_regs), GFP_KERNEL);
-+	ccu_regs = kmalloc(sizeof(struct ccu_regs), GFP_KERNEL);
-+
-+	ost_save(ost_regs);
-+	cpm_save(cpm_regs);
-+	ccu_save(ccu_regs);
++	fastboot_state = kmalloc(sizeof(*fastboot_state), GFP_KERNEL);
++	return fastboot_state ? 0 : -ENOMEM;
 +}
 +
-+void sys_restore(void)
++void soc_pm_fastboot_finish(void)
 +{
-+	ost_restore(ost_regs);
-+	cpm_restore(cpm_regs);
-+	ccu_restore(ccu_regs);
-+
-+
-+	kfree(uart_regs);
-+	kfree(ost_regs);
++	kfree(fastboot_state);
++	fastboot_state = NULL;
 +}
-+
-+
-+
-+
-+
 +
 +static struct store_regs *store_regs;
 +
@@ -8571,7 +8555,7 @@ index 0000000000000000000000000000000000000000..d8bbe0df61b9fae8f4f0c5cf75608f35
 +}
 +
 +
-+void load_func_to_rtc_ram(void)
++static void load_func_to_rtc_ram(void)
 +{
 +	BUILD_BUG_ON(sizeof(fastboot_resume_code) > FASTBOOT_RESUME_CODE_LEN);
 +	BUILD_BUG_ON(FASTBOOT_RESUME_CODE1_ADDR + FASTBOOT_RESUME_CODE_LEN >
@@ -8674,7 +8658,7 @@ index 0000000000000000000000000000000000000000..d8bbe0df61b9fae8f4f0c5cf75608f35
 +}
 +
 +
-+void soc_pm_fastboot_config(void)
++static void soc_pm_fastboot_config(void)
 +{
 +
 +	unsigned int tmp;
@@ -8712,29 +8696,25 @@ index 0000000000000000000000000000000000000000..d8bbe0df61b9fae8f4f0c5cf75608f35
 +
 +
 +
-+static int soc_pm_wakeup_fastboot_config(void)
++int soc_pm_fastboot(void)
 +{
++	if (WARN_ON_ONCE(!fastboot_state))
++		return -EINVAL;
 +
++	soc_pm_fastboot_config();
++	load_func_to_rtc_ram();
++	ost_save(&fastboot_state->ost);
++	cpm_save(&fastboot_state->cpm);
++	ccu_save(&fastboot_state->ccu);
 +	return 0;
 +}
 +
 +void soc_pm_wakeup_fastboot(void)
 +{
-+
-+	soc_pm_wakeup_fastboot_config();
-+
-+	sys_restore();
-+
++	ost_restore(&fastboot_state->ost);
++	cpm_restore(&fastboot_state->cpm);
++	ccu_restore(&fastboot_state->ccu);
 +}
-+
-+
-+
-+
-+
-+
-+
-+
-+
 diff --git a/arch/mips/xburst2/soc-x2000/pm_firmware/Makefile b/arch/mips/xburst2/soc-x2000/pm_firmware/Makefile
 new file mode 100644
 index 0000000000000000000000000000000000000000..16ae79345b339b7c02aeb294d023425b9e824a91

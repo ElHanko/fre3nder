@@ -12,7 +12,7 @@ index 14aebd67bb781171996d45b185be11a91e89803d..347aa1b81f7874ac4433cd3b5458ccab
  
  dtbindingtree := Documentation/devicetree/bindings
 diff --git a/arch/mips/xburst2/soc-x2000/pm.c b/arch/mips/xburst2/soc-x2000/pm.c
-index d98232e7211cc414d138422afdb5cdb1ba0e8fa6..5cc5cf8b058bf7a815b6a66d1920fc61c020b54f 100644
+index d98232e7211cc414d138422afdb5cdb1ba0e8fa6..6dbf45fb87c074a809a920d74e1d4afa6a2bbefa 100644
 --- a/arch/mips/xburst2/soc-x2000/pm.c
 +++ b/arch/mips/xburst2/soc-x2000/pm.c
 @@ -1,6 +1,7 @@
@@ -23,6 +23,70 @@ index d98232e7211cc414d138422afdb5cdb1ba0e8fa6..5cc5cf8b058bf7a815b6a66d1920fc61
  #include <linux/module.h>
  
  #include <soc/gpio.h>
+@@ -111,18 +112,6 @@ static void soc_pm_sleep(void)
+ }
+ 
+ 
+-static void soc_pm_fastboot(void)
+-{
+-	printk("soc pm fastboot \n");
+-
+-	soc_pm_fastboot_config();
+-
+-	load_func_to_rtc_ram();
+-
+-	sys_save();
+-}
+-
+-
+ static void goto_sleep(unsigned int sleep_addr)
+ {
+ 	mb();
+@@ -134,6 +123,7 @@ int x2000_pm_enter(suspend_state_t state)
+ {
+ 	unsigned int sleep_addr = 0;
+ 	unsigned int sleep_level = 0;
++	int ret;
+ 
+ 	printk("x2000 pm enter!!\n");
+ 
+@@ -151,7 +141,9 @@ int x2000_pm_enter(suspend_state_t state)
+ 			soc_pm_sleep();
+ 			sleep_addr = NORMAL_SLEEP_CODE_ADDR;
+ 		} else if ((state == PM_SUSPEND_MEM) && (SLEEP_LEVEL == FASTBOOT)) {
+-			soc_pm_fastboot();
++			ret = soc_pm_fastboot();
++			if (ret)
++				return ret;
+ 			sleep_addr = FASTBOOT_SLEEP_CODE_ADDR;
+ 			sleep_level = FASTBOOT;
+ 		} else {
+@@ -237,7 +229,16 @@ static void pm_clear_sleep_level(void)
+ 
+ static int x2000_pm_begin(suspend_state_t state)
+ {
++	int ret;
++
+ 	printk("x2000 suspend begin!\n");
++	if (state == PM_SUSPEND_MEM && SLEEP_LEVEL_MAGIC == SLEEP_MAGIC &&
++	    SLEEP_LEVEL == FASTBOOT) {
++		ret = soc_pm_fastboot_prepare();
++		if (ret)
++			return ret;
++	}
++
+ 	pm_set_sleep_level(state);
+ 	return 0;
+ }
+@@ -246,7 +247,7 @@ static void x2000_pm_end(void)
+ {
+ 	printk("x2000 pm end!\n");
+ 	pm_clear_sleep_level();
+-
++	soc_pm_fastboot_finish();
+ }
+ #if defined CONFIG_KP_AXP
+ static int x2000_suspend_prepare(void)
 @@ -292,7 +293,7 @@ static int __init suspend_console_setup(char *str)
  	char buf[32];
  	char *s;
