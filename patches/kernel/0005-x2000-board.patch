@@ -953,7 +953,7 @@ index 2d1cd88edb5fbd1be2f8f01d1c22a63b7cf27f73..87bc51fbd3f56579e184a031afb0d00f
  
  #ifdef CONFIG_PM
 diff --git a/module_drivers/drivers/tty/serial/ingenic_uart.c b/module_drivers/drivers/tty/serial/ingenic_uart.c
-index f3f9a8b408f85f72a2f413657547a3607dc76c56..86e61e32d1c1afcddf464fc4bf9949f11c0d7322 100644
+index c3fce7bf6bde810720d62d0efb0982e12394815d..108c3abc8e81858d0b5f6d78b67f330c1beba3ac 100644
 --- a/module_drivers/drivers/tty/serial/ingenic_uart.c
 +++ b/module_drivers/drivers/tty/serial/ingenic_uart.c
 @@ -31,7 +31,7 @@
@@ -974,6 +974,24 @@ index f3f9a8b408f85f72a2f413657547a3607dc76c56..86e61e32d1c1afcddf464fc4bf9949f1
  #include <linux/dmaengine.h>
  #include <linux/dma-mapping.h>
  #include <linux/scatterlist.h>
+@@ -55,7 +55,6 @@
+ #define PORT_NR 10
+ #define DMA_BUFFER 1024
+ #define COUNT_DMA_BUFFER 2048
+-static unsigned short quot1[3] = {0}; /* quot[0]:baud_div, quot[1]:umr, quot[2]:uacr */
+ #if defined(CONFIG_INGENIC_PDMAC)
+ extern u32 ingenic_dma_read_dda(struct dma_chan *chan);
+ extern int ingenic_dma_get_desc_index(struct dma_chan *chan, unsigned int doa, int desc_num);
+@@ -122,7 +121,8 @@ struct uart_ingenic_port {
+ #endif
+ };
+ static inline void check_modem_status(struct uart_ingenic_port *up);
+-static unsigned short *serial47xx_get_divisor(struct uart_port *port, unsigned int baud);
++static void serial47xx_get_divisor(struct uart_port *port, unsigned int baud,
++				   unsigned short quot[3]);
+ static inline void serial_dl_write(struct uart_port *up, int value);
+ 
+ static struct baudtoregs_t {
 @@ -516,10 +516,10 @@ static void ingenic_dma_rx(unsigned long data)
  static void ingenic_dma_tx_complete(void *arg)
  {
@@ -1050,7 +1068,7 @@ index f3f9a8b408f85f72a2f413657547a3607dc76c56..86e61e32d1c1afcddf464fc4bf9949f1
  		uart_write_wakeup(&up->port);
  	}
  	return ;
-@@ -705,15 +686,16 @@ static inline void receive_chars(unsigned long data)
+@@ -700,15 +681,16 @@ ignore_char:
  /* transmit one char*/
  static void transmit_chars(struct uart_ingenic_port *up)
  {
@@ -1069,7 +1087,7 @@ index f3f9a8b408f85f72a2f413657547a3607dc76c56..86e61e32d1c1afcddf464fc4bf9949f1
  		serial_ingenic_stop_tx(&up->port);
  		return;
  	}
-@@ -721,20 +703,20 @@ static void transmit_chars(struct uart_ingenic_port *up)
+@@ -716,20 +698,20 @@ static void transmit_chars(struct uart_ingenic_port *up)
  	/* try to tx char until xmit is empty or count=0*/
  	count = up->port.fifosize / 2;
  	do {
@@ -1096,7 +1114,100 @@ index f3f9a8b408f85f72a2f413657547a3607dc76c56..86e61e32d1c1afcddf464fc4bf9949f1
  	/*  serial_ingenic_stop_tx(&up->port); */
  }
  
-@@ -1535,6 +1517,7 @@ static const struct file_operations port_regs_ops = {
+@@ -1040,7 +1022,7 @@ static void serial_ingenic_set_termios(struct uart_port *port, struct ktermios *
+ 	unsigned char cval = 0;
+ 	unsigned long flags;
+ 	unsigned int baud;
+-	unsigned short *quot1;
++	unsigned short quot[3]; /* divisor, UMR, UACR */
+ 
+ 	switch (termios->c_cflag & CSIZE) {
+ 	case CS5:
+@@ -1071,7 +1053,7 @@ static void serial_ingenic_set_termios(struct uart_port *port, struct ktermios *
+ 	 * Ask the core to calculate the divisor for us.
+ 	 */
+ 	baud = uart_get_baud_rate(port, termios, old, 0, port->uartclk);//get BaudRate
+-	quot1 = serial47xx_get_divisor(port, baud);
++	serial47xx_get_divisor(port, baud, quot);
+ 	/*
+ 	 * Ok, we're now changing the port state.  Do it with
+ 	 * interrupts disabled.
+@@ -1136,9 +1118,9 @@ static void serial_ingenic_set_termios(struct uart_port *port, struct ktermios *
+ 		up->mcr &= ~(UART_MCR_MDCE | UART_MCR_FCM);
+ 	}
+ 
+-	serial_dl_write(port, quot1[0]);
+-	serial_out(up, UART_UMR, quot1[1]); //UART send or receive one bit takes quot1[1] cycles
+-	serial_out(up, UART_UACR, quot1[2]);
++	serial_dl_write(port, quot[0]);
++	serial_out(up, UART_UMR, quot[1]); //UART send or receive one bit takes quot[1] cycles
++	serial_out(up, UART_UACR, quot[2]);
+ 
+ 	up->lcr = cval;                 /* Save LCR */
+ 	if (up->use_dma) {
+@@ -1186,7 +1168,8 @@ static struct baudtoregs_t *search_divisor(unsigned int baud)
+ 	return b;
+ }
+ 
+-static unsigned short *get_divisor(struct uart_port *port, unsigned int baud)
++static void get_divisor(struct uart_port *port, unsigned int baud,
++			unsigned short quot[3])
+ {
+ 	int err, sum, i, j;
+ 	int a[12], b[12];
+@@ -1199,10 +1182,10 @@ static unsigned short *get_divisor(struct uart_port *port, unsigned int baud)
+ 	div = 1;
+ 
+ 	if ((port->uartclk % (16 * baud)) == 0) {
+-		quot1[0] = port->uartclk / (16 * baud);
+-		quot1[1] = 16;
+-		quot1[2] = 0;
+-		return quot1;
++		quot[0] = port->uartclk / (16 * baud);
++		quot[1] = 16;
++		quot[2] = 0;
++		return;
+ 	}
+ 
+ 	while (1) {
+@@ -1259,25 +1242,25 @@ static unsigned short *get_divisor(struct uart_port *port, unsigned int baud)
+ 		div++;
+ 	}
+ 
+-	quot1[0] = div_best;
+-	quot1[1] = umr_best;
+-	quot1[2] = uacr_best;
+-
+-	return quot1;
++	quot[0] = div_best;
++	quot[1] = umr_best;
++	quot[2] = uacr_best;
+ }
+-static unsigned short *serial47xx_get_divisor(struct uart_port *port, unsigned int baud)
++
++static void serial47xx_get_divisor(struct uart_port *port, unsigned int baud,
++				   unsigned short quot[3])
+ {
+ 	struct baudtoregs_t *bt;
+ 
+ 	bt = search_divisor(baud);
+ 	if (bt) {
+-		quot1[0] = bt->div;
+-		quot1[1] = bt->umr;
+-		quot1[2] = bt->uacr;
+-		return quot1;
++		quot[0] = bt->div;
++		quot[1] = bt->umr;
++		quot[2] = bt->uacr;
++		return;
+ 	}
+ 
+-	return get_divisor(port, baud);
++	get_divisor(port, baud, quot);
+ }
+ 
+ static void serial_ingenic_release_port(struct uart_port *port)
+@@ -1537,6 +1520,7 @@ static const struct file_operations port_regs_ops = {
  
  static const struct of_device_id serial_ingenic_of_match[] = {
  	{.compatible = "ingenic,8250-uart", .data = NULL},
@@ -1104,7 +1215,7 @@ index f3f9a8b408f85f72a2f413657547a3607dc76c56..86e61e32d1c1afcddf464fc4bf9949f1
  };
  
  MODULE_DEVICE_TABLE(of, serial_ingenic_of_match);
-@@ -1607,17 +1590,16 @@ static int serial_ingenic_probe(struct platform_device *pdev)
+@@ -1609,17 +1593,16 @@ static int serial_ingenic_probe(struct platform_device *pdev)
  		dma_cap_set(DMA_SLAVE, mask);
  
  		up->chan_rx = dma_request_chan(&pdev->dev, "rx");
@@ -1127,7 +1238,7 @@ index f3f9a8b408f85f72a2f413657547a3607dc76c56..86e61e32d1c1afcddf464fc4bf9949f1
  		}
  
  		up->rx_buf_virt = dma_alloc_coherent(up->port.dev, (DESC_NUM * DESC_SIZE),
-@@ -1661,7 +1643,7 @@ static int serial_ingenic_probe(struct platform_device *pdev)
+@@ -1663,7 +1646,7 @@ static int serial_ingenic_probe(struct platform_device *pdev)
  	return 0;
  }
  
@@ -1136,7 +1247,7 @@ index f3f9a8b408f85f72a2f413657547a3607dc76c56..86e61e32d1c1afcddf464fc4bf9949f1
  {
  	struct uart_ingenic_port *up = platform_get_drvdata(pdev);
  
-@@ -1678,7 +1660,7 @@ static int serial_ingenic_remove(struct platform_device *pdev)
+@@ -1680,7 +1663,7 @@ static int serial_ingenic_remove(struct platform_device *pdev)
  		clk_disable_unprepare(up->clk);
  	}
  
