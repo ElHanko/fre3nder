@@ -668,7 +668,7 @@ index 67d289dd6588ac3117bc9e26a3f42957346e44e7..8894f9b517a1eeb03c9cc48daa2cf07d
  	dma->dma_device.copy_align = DMAENGINE_ALIGN_4_BYTES;
  	dma->dma_device.src_addr_widths = BIT(DMA_SLAVE_BUSWIDTH_1_BYTE) | BIT(DMA_SLAVE_BUSWIDTH_2_BYTES)
 diff --git a/module_drivers/drivers/i2c/busses/i2c-ingenic.c b/module_drivers/drivers/i2c/busses/i2c-ingenic.c
-index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a486264f5a198 100644
+index 567b9e48140cecfaeaab011c8730b2473b383353..87f9731de5b5c0300c877799f10ca198c5548c00 100644
 --- a/module_drivers/drivers/i2c/busses/i2c-ingenic.c
 +++ b/module_drivers/drivers/i2c/busses/i2c-ingenic.c
 @@ -142,18 +142,12 @@
@@ -706,7 +706,25 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  	unsigned char *rbuf;
  	unsigned char *wbuf;
  	unsigned int rd_len;
-@@ -368,23 +362,13 @@ static inline unsigned int i2c_send_rcmd(struct i2c_ingenic *i2c)
+@@ -301,6 +295,8 @@ static int i2c_ingenic_enable(struct i2c_ingenic *i2c, int enable)
+ 	return -ETIMEDOUT;
+ }
+ 
++static int i2c_set_speed(struct i2c_ingenic *i2c, unsigned int rate);
++
+ static int i2c_ingenic_reset(struct i2c_ingenic *i2c)
+ {
+ 	int ret;
+@@ -308,7 +304,7 @@ static int i2c_ingenic_reset(struct i2c_ingenic *i2c)
+ 	/* Wait for the handler before ending the lifetime of the message buffer. */
+ 	disable_irq(i2c->irq);
+ 	i2c_writel(i2c, I2C_INTM, 0);
+-	ret = i2c_ingenic_enable(i2c, 0);
++	ret = i2c_set_speed(i2c, i2c->speed_hz);
+ 	if (!ret) {
+ 		i2c_readl(i2c, I2C_CINTR);
+ 		udelay(10);
+@@ -368,23 +364,13 @@ static inline unsigned int i2c_send_rcmd(struct i2c_ingenic *i2c)
  		         __func__, count, i2c->rd_len);
  #endif
  
@@ -736,7 +754,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  	}
  
  #ifdef CONFIG_I2C_DEBUG_INFO
-@@ -397,6 +381,21 @@ static inline unsigned int i2c_send_rcmd(struct i2c_ingenic *i2c)
+@@ -397,6 +383,21 @@ static inline unsigned int i2c_send_rcmd(struct i2c_ingenic *i2c)
  	return 0;
  }
  
@@ -758,7 +776,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  #ifdef CONFIG_I2C_DEBUG_INFO
  static ssize_t enable_debug(struct device *dev, struct device_attribute *attr,
                              const char *buf, size_t size)
-@@ -458,12 +457,8 @@ static irqreturn_t i2c_ingenic_irq(int irqno, void *dev_id)
+@@ -458,12 +459,8 @@ static irqreturn_t i2c_ingenic_irq(int irqno, void *dev_id)
  	}
  #endif
  
@@ -772,7 +790,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  	if (intst & intmsk & (I2C_INTST_RXOF | I2C_INTST_TXOF)) {
  		i2c->transfer_error = -EIO;
  		goto END_TRSF_IRQ_HND;
-@@ -487,7 +482,7 @@ static irqreturn_t i2c_ingenic_irq(int irqno, void *dev_id)
+@@ -487,7 +484,7 @@ static irqreturn_t i2c_ingenic_irq(int irqno, void *dev_id)
  
  	if ((intmsk & I2C_INTM_MTXEMP) && (intst & I2C_INTST_TXEMP)) {
  		if (!i2c->len) {
@@ -781,7 +799,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  				goto END_TRSF_IRQ_HND;
  			} else {
  				tmp = i2c_readl(i2c, I2C_INTM);
-@@ -495,22 +490,7 @@ static irqreturn_t i2c_ingenic_irq(int irqno, void *dev_id)
+@@ -495,22 +492,7 @@ static irqreturn_t i2c_ingenic_irq(int irqno, void *dev_id)
  				i2c_writel(i2c, I2C_INTM, tmp);
  			}
  		} else {
@@ -805,7 +823,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  		}
  	}
  
-@@ -578,22 +558,34 @@ END_TRSF_IRQ_HND:
+@@ -578,22 +560,34 @@ END_TRSF_IRQ_HND:
  	return IRQ_HANDLED;
  }
  
@@ -850,7 +868,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  	long timeout;
  	unsigned short tmp;
  	unsigned int wait_complete_timeout_ms;
-@@ -612,11 +604,9 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
+@@ -612,11 +606,9 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
  	i2c->rd_len = len;
  	i2c->len = len;
  	i2c->rbuf = buf;
@@ -862,7 +880,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  
  	if (len <= I2C_FIFO_LEN) {
  		i2c_writel(i2c, I2C_RXTL, len - 1);
-@@ -631,7 +621,7 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
+@@ -631,7 +623,7 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
  		return -EIO;
  
  	tmp = I2C_INTM_MRXFL | I2C_INTM_MRXOF | I2C_INTM_MTXABT;
@@ -871,7 +889,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  		tmp |= I2C_INTM_MISTP;
  	}
  	i2c_writel(i2c, I2C_INTM, tmp);
-@@ -647,35 +637,18 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
+@@ -647,35 +639,18 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
  	if (i2c->transfer_error)
  		return i2c->transfer_error;
  
@@ -910,7 +928,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  	unsigned short reg_tmp;
  	unsigned int wait_complete_timeout_ms;
  
-@@ -695,27 +668,11 @@ static inline int xfer_write(struct i2c_ingenic *i2c, unsigned char *buf, int le
+@@ -695,27 +670,11 @@ static inline int xfer_write(struct i2c_ingenic *i2c, unsigned char *buf, int le
  
  	i2c_readl(i2c, I2C_CSTP);   /* clear STP bit */
  	i2c_readl(i2c, I2C_CTXOF);  /* clear TXOF bit */
@@ -940,7 +958,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  		reg_tmp |= I2C_INTM_MISTP;
  	}
  
-@@ -733,27 +690,12 @@ static inline int xfer_write(struct i2c_ingenic *i2c, unsigned char *buf, int le
+@@ -733,52 +692,35 @@ static inline int xfer_write(struct i2c_ingenic *i2c, unsigned char *buf, int le
  	if (i2c->transfer_error)
  		return i2c->transfer_error;
  
@@ -969,6 +987,40 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  }
  
  static int i2c_disable_clk(struct i2c_ingenic *i2c)
+ {
+ 	int timeout = 10;
+ 	int tmp = i2c_readl(i2c, I2C_STA);
++	int ret = 0;
+ 
+ 	while ((tmp & I2C_STA_MSTACT) && (--timeout > 0)) {
+ 		udelay(90);
+ 		tmp = i2c_readl(i2c, I2C_STA);
+ 	}
+-	if (timeout > 0) {
+-		if ((!IS_ERR(i2c->clk)) && (!i2c->clk_always_enable)) {
+-			clk_disable_unprepare(i2c->clk);
+-		}
+-		return 0;
+-	} else {
++	if (!timeout) {
+ 		dev_err(&(i2c->adap.dev),
+ 		        "--I2C disable clk timeout, I2C_STA = 0x%x\n", tmp);
+-		i2c_ingenic_reset(i2c);
+-		if ((!IS_ERR(i2c->clk)) && (!i2c->clk_always_enable)) {
+-			clk_disable_unprepare(i2c->clk);
+-		}
+-		return -ETIMEDOUT;
++		ret = i2c_ingenic_reset(i2c);
++		if (!ret)
++			ret = -ETIMEDOUT;
+ 	}
++
++	if (!i2c->clk_always_enable)
++		clk_disable_unprepare(i2c->clk);
++	return ret;
+ }
+ 
+ static int i2c_ingenic_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int count)
 @@ -793,6 +735,9 @@ static int i2c_ingenic_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int c
  		if ((msg[i].flags & I2C_M_NOSTART) &&
  		    (i == 0 || ((msg[i - 1].flags ^ msg[i].flags) & I2C_M_RD)))
@@ -1017,7 +1069,139 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  		}
  		if (ret < 0) {
  			reset_ret = i2c_ingenic_reset(i2c);
-@@ -1121,14 +1066,13 @@ err_clock:
+@@ -847,10 +792,9 @@ static int i2c_ingenic_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int c
+ 		}
+ 	}
+ 
+-	if (i2c_disable_clk(i2c)) {
+-		ret = -ETIMEDOUT;
+-		goto ERR;
+-	}
++	ret = i2c_disable_clk(i2c);
++	if (ret)
++		return ret;
+ 
+ #ifdef CONFIG_I2C_DEBUG_INFO
+ 	if (i2c->debug > DEBUG_WARN)
+@@ -858,8 +802,7 @@ static int i2c_ingenic_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int c
+ 		         "%s, Transfer msg over\n\n\n", __func__);
+ #endif
+ 
+-ERR:
+-	return ret ? : i;
++	return i;
+ 
+ err_clock:
+ 	if (!IS_ERR(i2c->clk) && !i2c->clk_always_enable)
+@@ -881,7 +824,7 @@ static const struct i2c_algorithm i2c_ingenic_algorithm = {
+ 	.functionality = i2c_ingenic_functionality,
+ };
+ 
+-static int i2c_set_speed(struct i2c_ingenic *i2c, int rate)
++static int i2c_set_speed(struct i2c_ingenic *i2c, unsigned int rate)
+ {
+ 	long dev_clk = clk_get_rate(i2c->clk);
+ 	long cnt_high = 0;  /* HIGH period count of the SCL clock */
+@@ -889,18 +832,20 @@ static int i2c_set_speed(struct i2c_ingenic *i2c, int rate)
+ 	long setup_time = 0;
+ 	long hold_time = 0;
+ 	unsigned short tmp;
++	int ret;
+ 
+-	i2c->rate = rate;
+-	if (i2c_ingenic_enable(i2c, 0)) {
+-		dev_info(&(i2c->adap.dev), "i2c not disable\n");
+-	}
+-	if (rate <= 100000) {
+-		tmp = 0x43 | (1 << 5);  /* standard speed mode */
+-		i2c_writel(i2c, I2C_CTRL, tmp);
+-	} else {
+-		tmp = 0x45 | (1 << 5);  /* fast speed mode */
+-		i2c_writel(i2c, I2C_CTRL, tmp);
+-	}
++	if (dev_clk <= 0 || !rate || rate > INT_MAX / 4)
++		return -EINVAL;
++
++	ret = i2c_ingenic_enable(i2c, 0);
++	if (ret)
++		return ret;
++
++	tmp = I2C_CTRL_SLVDIS | I2C_CTRL_MD;
++	tmp |= rate <= 100000 ? I2C_CTRL_SPDS : I2C_CTRL_SPDF;
++	if (!IS_ENABLED(CONFIG_I2C_NON_RESTART_MODE))
++		tmp |= I2C_CTRL_REST;
++	i2c_writel(i2c, I2C_CTRL, tmp);
+ 
+ 	/*         high
+ 	 *         ____     ____      ____      ____
+@@ -931,8 +876,8 @@ static int i2c_set_speed(struct i2c_ingenic *i2c, int rate)
+ 	cnt_high = dev_clk / (rate * 2);
+ 	cnt_low = dev_clk / (rate * 2);
+ 
+-	dev_info(&(i2c->adap.dev), "set:%ld  hold:%ld dev=%ld h=%ld l=%ld\n",
+-	         setup_time, hold_time, dev_clk, cnt_high, cnt_low);
++	dev_dbg(i2c->dev, "set:%ld hold:%ld dev=%ld h=%ld l=%ld\n",
++		setup_time, hold_time, dev_clk, cnt_high, cnt_low);
+ 	if (setup_time > 255) {
+ 		setup_time = 255;
+ 	}
+@@ -954,6 +899,7 @@ static int i2c_set_speed(struct i2c_ingenic *i2c, int rate)
+ 	i2c_writel(i2c, I2C_SDASU, setup_time & 0xff);
+ 	i2c_writel(i2c, I2C_SDAHD, hold_time);
+ 
++	i2c->rate = rate;
+ 	return 0;
+ }
+ 
+@@ -993,7 +939,6 @@ static int i2c_ingenic_probe(struct platform_device *pdev)
+ 	int ret = 0;
+ 	struct i2c_ingenic *i2c;
+ 	struct resource *res;
+-	unsigned int reg_tmp;
+ 	char name[20];
+ 	int i2c_id;
+ 
+@@ -1064,28 +1009,9 @@ static int i2c_ingenic_probe(struct platform_device *pdev)
+ 	i2c_writel(i2c, I2C_INTM, 0);
+ 	i2c_readl(i2c, I2C_CINTR);
+ 
+-	i2c_set_speed(i2c, i2c->speed_hz);
+-
+-#if 0
+-	reg_tmp = i2c_readl(i2c, I2C_DC);
+-	reg_tmp &= ~I2C_DC_STP;
+-	i2c_writel(i2c, I2C_DC, reg_tmp);
+-#endif
+-
+-	reg_tmp = i2c_readl(i2c, I2C_CTRL);
+-#if defined(CONFIG_I2C_NON_RESTART_MODE)
+-	reg_tmp &= ~I2C_CTRL_REST;
+-#else
+-	reg_tmp |= I2C_CTRL_REST;
+-#endif
+-	i2c_writel(i2c, I2C_CTRL, reg_tmp);
+-
+-	// for jgao WHY?
+-	//  i2c_writel(i2c, I2C_FLT, 0xF);      /*set filter*/
+-
+-	i2c_writel(i2c, I2C_INTM, 0x0);
+-
+-	platform_set_drvdata(pdev, i2c);
++	ret = i2c_set_speed(i2c, i2c->speed_hz);
++	if (ret)
++		goto err_clock;
+ 
+ 	ret = i2c_ingenic_enable(i2c, 1);
+ 	if (ret)
+@@ -1107,6 +1033,7 @@ static int i2c_ingenic_probe(struct platform_device *pdev)
+ 		return ret;
+ 	}
+ 
++	platform_set_drvdata(pdev, i2c);
+ #ifdef CONFIG_I2C_DEBUG_INFO
+ 	ret = create_debug_sysfs_interface(&pdev->dev);
+ 	if (ret < 0) {
+@@ -1121,14 +1048,13 @@ err_clock:
  	return ret;
  }
  
@@ -1033,6 +1217,46 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a4862
  }
  
  static int i2c_ingenic_suspend(struct platform_device *pdev, pm_message_t state)
+@@ -1147,29 +1073,22 @@ static int i2c_ingenic_suspend(struct platform_device *pdev, pm_message_t state)
+ static int i2c_ingenic_resume(struct platform_device *pdev)
+ {
+ 	struct i2c_ingenic *i2c = platform_get_drvdata(pdev);
+-	unsigned int reg_tmp;
++	int ret;
+ 
+-	if ((!IS_ERR(i2c->clk)) && (!i2c->clk_always_enable)) {
+-		clk_prepare_enable(i2c->clk);
++	if (!i2c->clk_always_enable) {
++		ret = clk_prepare_enable(i2c->clk);
++		if (ret) {
++			i2c->needs_reset = true;
++			return ret;
++		}
+ 	}
+ 
+-	i2c_set_speed(i2c, i2c->speed_hz);
+-	reg_tmp = i2c_readl(i2c, I2C_CTRL);
+-#if defined(CONFIG_I2C_NON_RESTART_MODE)
+-	reg_tmp &= ~I2C_CTRL_REST;
+-#else
+-	reg_tmp |= I2C_CTRL_REST;
+-#endif
+-	i2c_writel(i2c, I2C_CTRL, reg_tmp);
+-	i2c_writel(i2c, I2C_INTM, 0x0);
++	ret = i2c_ingenic_reset(i2c);
+ 
+-	i2c_ingenic_reset(i2c);
+-
+-	if ((!IS_ERR(i2c->clk)) && (!i2c->clk_always_enable)) {
++	if (!i2c->clk_always_enable)
+ 		clk_disable_unprepare(i2c->clk);
+-	}
+ 
+-	return 0;
++	return ret;
+ }
+ 
+ static const struct of_device_id ingenic_i2c_dt_match[] = {
 diff --git a/module_drivers/drivers/irqchip/irq-ingenic-chip.c b/module_drivers/drivers/irqchip/irq-ingenic-chip.c
 index f38adb5a34c7b72174ecb45e22f231a75dc51235..8486fb72b556f9f78d0f4769f994a8b17fa81074 100644
 --- a/module_drivers/drivers/irqchip/irq-ingenic-chip.c
