@@ -35947,10 +35947,10 @@ index 0000000000000000000000000000000000000000..67d289dd6588ac3117bc9e26a3f42957
 +MODULE_LICENSE("GPL");
 diff --git a/module_drivers/drivers/dma/ingenic/ingenic_dma.h b/module_drivers/drivers/dma/ingenic/ingenic_dma.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f5eeeb83cb1c0ffc6bffbc47ac7ce32a7677cc5d
+index 0000000000000000000000000000000000000000..0e1a049de8490dadc1e6eb04d58f505736903c17
 --- /dev/null
 +++ b/module_drivers/drivers/dma/ingenic/ingenic_dma.h
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,228 @@
 +/*
 + * Copyright (C) 2016 Ingenic Semiconductor Co., Ltd.
 + *
@@ -36118,6 +36118,9 @@ index 0000000000000000000000000000000000000000..f5eeeb83cb1c0ffc6bffbc47ac7ce32a
 +	int         hdesc_max;  /*HW Descriptors maxnum capacity*/
 +
 +	struct ingenic_dma_sdesc    *sdesc;     /*Current Running Async Tx Desc*/
++	dma_cookie_t failed_cookie;
++	u32 failed_residue;
++	bool faulted;
 +
 +	/*channel terminated completion*/
 +	struct completion completion;
