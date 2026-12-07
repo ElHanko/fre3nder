@@ -8223,10 +8223,10 @@ index 0000000000000000000000000000000000000000..d98232e7211cc414d138422afdb5cdb1
 +late_initcall(pm_init);
 diff --git a/arch/mips/xburst2/soc-x2000/pm_fastboot.c b/arch/mips/xburst2/soc-x2000/pm_fastboot.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..02ae6b942334223ef62d30525ffbe6ae2a4459fa
+index 0000000000000000000000000000000000000000..d8bbe0df61b9fae8f4f0c5cf75608f35f51b4e7d
 --- /dev/null
 +++ b/arch/mips/xburst2/soc-x2000/pm_fastboot.c
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,508 @@
 +#include <linux/init.h>
 +#include <linux/pm.h>
 +#include <linux/irq.h>
@@ -8573,13 +8573,19 @@ index 0000000000000000000000000000000000000000..02ae6b942334223ef62d30525ffbe6ae
 +
 +void load_func_to_rtc_ram(void)
 +{
++	BUILD_BUG_ON(sizeof(fastboot_resume_code) > FASTBOOT_RESUME_CODE_LEN);
++	BUILD_BUG_ON(FASTBOOT_RESUME_CODE1_ADDR + FASTBOOT_RESUME_CODE_LEN >
++		     FASTBOOT_DATA_ADDR);
++	BUILD_BUG_ON(sizeof(struct store_regs) > FASTBOOT_DATA_LEN);
++	BUILD_BUG_ON(FASTBOOT_DATA_ADDR + FASTBOOT_DATA_LEN > RTC_MEMORY_END);
 +
 +	load_func_to_tcsm((unsigned int *)FASTBOOT_SLEEP_CODE_ADDR, (unsigned int *)fastboot_cpu_sleep, FASTBOOT_SLEEP_CODE_LEN);
 +
 +	rtc_ram_write_enable();
-+	memset((unsigned int *)RTC_MEMORY_START, 0, 4096);
++	memset((void *)RTC_MEMORY_START, 0, RTC_MEMORY_END - RTC_MEMORY_START);
 +	rtc_ram_store();
-+	memcpy((unsigned int *)FASTBOOT_RESUME_CODE1_ADDR, (unsigned int *)fastboot_resume_code, FASTBOOT_RESUME_CODE_LEN);
++	memcpy((void *)FASTBOOT_RESUME_CODE1_ADDR, fastboot_resume_code,
++	       sizeof(fastboot_resume_code));
 +	rtc_ram_write_disable();
 +}
 +
