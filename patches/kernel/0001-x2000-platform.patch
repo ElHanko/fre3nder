@@ -33921,10 +33921,10 @@ index 0000000000000000000000000000000000000000..c1f1b7820d8e9ea0eef691bc9001a891
 +obj-$(CONFIG_CLKSRC_INGENIC_CORE_OST)           += ingenic_core_ost.o
 diff --git a/module_drivers/drivers/clocksource/ingenic_core_ost.c b/module_drivers/drivers/clocksource/ingenic_core_ost.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..a17de5c4d2d827898c2e9b041a16f986b86c0cf6
+index 0000000000000000000000000000000000000000..18129337ed1701facfb9a4ae926403fd792b49be
 --- /dev/null
 +++ b/module_drivers/drivers/clocksource/ingenic_core_ost.c
-@@ -0,0 +1,556 @@
+@@ -0,0 +1,535 @@
 +/*
 + * Setting up the xburst2 system ost, including:
 + *      ---->   core system ost;
@@ -34027,7 +34027,6 @@ index 0000000000000000000000000000000000000000..a17de5c4d2d827898c2e9b041a16f986
 +	struct core_global_ost_resource *resource;
 +	struct clk *clk_gate;
 +	void __iomem *iobase;
-+	raw_spinlock_t  lock;
 +};
 +#ifdef CONFIG_SMP
 +	#define ost_lock(lock,flags) raw_spin_lock_irqsave(&(lock),flags)
@@ -34069,26 +34068,6 @@ index 0000000000000000000000000000000000000000..a17de5c4d2d827898c2e9b041a16f986
 +	return cycle.cycle64;
 +}
 +
-+static int tmr_src_enable(struct clocksource *cs)
-+{
-+	struct tmr_src *tmr = container_of(cs, struct tmr_src, cs);
-+	void __iomem *iobase = tmr->iobase;
-+	unsigned long flags;
-+	ost_lock(tmr->lock, flags);
-+	ost_writel(1, iobase + G_OSTER);
-+	ost_unlock(tmr->lock, flags);
-+	return 0;
-+}
-+
-+static  void tmr_src_disable(struct clocksource *cs)
-+{
-+	struct tmr_src *tmr = container_of(cs, struct tmr_src, cs);
-+	void __iomem *iobase = tmr->iobase;
-+	unsigned long flags;
-+	ost_lock(tmr->lock, flags);
-+	ost_writel(0, iobase + G_OSTER);
-+	ost_unlock(tmr->lock, flags);
-+}
 +static  void tmr_src_suspend(struct clocksource *cs)
 +{
 +	struct tmr_src *tmr = container_of(cs, struct tmr_src, cs);
@@ -34122,8 +34101,6 @@ index 0000000000000000000000000000000000000000..a17de5c4d2d827898c2e9b041a16f986
 +		.mask       = 0x7FFFFFFFFFFFFFFFULL,
 +		.shift      = 10,
 +		.flags      = CLOCK_SOURCE_WATCHDOG | CLOCK_SOURCE_IS_CONTINUOUS,
-+		.enable         = tmr_src_enable,
-+		.disable        = tmr_src_disable,
 +		.suspend        = tmr_src_suspend,
 +		.resume         = tmr_src_resume,
 +	}
@@ -34158,10 +34135,12 @@ index 0000000000000000000000000000000000000000..a17de5c4d2d827898c2e9b041a16f986
 +
 +	raw_spin_lock_init(&clocksource_lock);
 +
-+	raw_spin_lock_init(&tmr->lock);
 +	ost_writel(0, iobase + G_OSTER);
 +	ost_writel(CSRDIV(CLK_DIV), iobase + OSTCCR);
 +	ost_writel(1, iobase + G_OSTCR);
++
++	/* Keep the counter running for sched_clock across clocksource switches. */
++	ost_writel(1, iobase + G_OSTER);
 +
 +	clocksource_register_hz(&tmr->cs, hz);
 +	sched_clock_register(sched_clock, 64, hz);
