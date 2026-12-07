@@ -581,7 +581,7 @@ index f68c374312d5adc75b849da1980d0769174a8402..7720ea998d011e0a021cf940ec60d726
  
  #ifdef CONFIG_PM
 diff --git a/module_drivers/drivers/pinctrl/pinctrl-ingenic.c b/module_drivers/drivers/pinctrl/pinctrl-ingenic.c
-index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e68c53d2b 100644
+index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..809fc42dcfc6c6e4a7c83c9cf81aba49f009d7cc 100644
 --- a/module_drivers/drivers/pinctrl/pinctrl-ingenic.c
 +++ b/module_drivers/drivers/pinctrl/pinctrl-ingenic.c
 @@ -613,13 +613,14 @@ static void ingenic_gpio_pins_set(struct ingenic_gpio_chip *jzgc,
@@ -650,7 +650,49 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e
  }
  
  static void ingenic_gpio_sleep_init(struct device_node *np,
-@@ -916,7 +915,7 @@ static int ingenic_gpio_irq_init(struct ingenic_pinctrl *pctl,
+@@ -866,29 +865,24 @@ static int ingenic_irq_domain_xlate(struct irq_domain *d,
+ {
+ 	struct ingenic_gpio_chip *jzgc = d->host_data;
+ 	u32 pin;
+-#if defined(INGENIC_GPIO_PULL)
+-	u32 pull;
+-#endif
+-#if defined(INGENIC_GPIO_FILTER)
+-	u32 filter;
+-#endif
+-	if (WARN_ON(intsize < 2)) {
++
++	if (WARN_ON(intsize < 2))
+ 		return -EINVAL;
+-	}
+-	pin = *out_hwirq = intspec[0];
+-	*out_type = (intsize > 1) ? intspec[1] : IRQ_TYPE_NONE;
++	pin = intspec[0];
++	if (pin >= jzgc->gc.ngpio)
++		return -EINVAL;
++	*out_hwirq = pin;
++	*out_type = intspec[1];
+ 
++	if (intsize >= 3) {
+ #if defined(INGENIC_GPIO_PULL)
+-	pull = INGENIC_GPIO_PULL(intspec[2]);
+-	ingenic_gpio_set_pull(jzgc, BIT(pin), pull);
++		ingenic_gpio_set_pull(jzgc, BIT(pin), INGENIC_GPIO_PULL(intspec[2]));
+ #endif
+-
+ #if defined(INGENIC_GPIO_FILTER)
+-	filter = INGENIC_GPIO_FILTER(intspec[2]);
+-	if (jzgc->filter_bitmap & BIT(pin)) {
+-		ingenic_gpio_set_filter(jzgc, pin, filter);
+-	}
++		if (jzgc->filter_bitmap & BIT(pin))
++			ingenic_gpio_set_filter(jzgc, pin, INGENIC_GPIO_FILTER(intspec[2]));
+ #endif
++	}
+ 	return 0;
+ }
+ 
+@@ -916,7 +910,7 @@ static int ingenic_gpio_irq_init(struct ingenic_pinctrl *pctl,
  		return -EINVAL;
  	}
  
@@ -659,7 +701,7 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e
  	                   &ingenic_irq_domain_ops, (void *)jzgc);
  	if (!jzgc->irq_domain) {
  		return -ENOMEM;
-@@ -1019,10 +1018,6 @@ static int ingenic_get_group_pins(struct pinctrl_dev *pctldev,
+@@ -1019,10 +1013,6 @@ static int ingenic_get_group_pins(struct pinctrl_dev *pctldev,
  	return 0;
  }
  
@@ -670,7 +712,7 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e
  
  static int ingenic_packed_config(int cfgval, int *config)
  {
-@@ -1114,6 +1109,7 @@ static int of_prase_pincfg_to_map(struct device_node *np,
+@@ -1114,6 +1104,7 @@ static int of_prase_pincfg_to_map(struct device_node *np,
  	struct of_phandle_args out_args;
  	struct ingenic_gpio_chip *jzgc;
  	struct gpio_chip *gc;
@@ -678,7 +720,7 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e
  	u32 idx = 0, config = 0, index = 0;
  	unsigned long pin, bitmap;
  	char *pin_names;
-@@ -1121,7 +1117,10 @@ static int of_prase_pincfg_to_map(struct device_node *np,
+@@ -1121,7 +1112,10 @@ static int of_prase_pincfg_to_map(struct device_node *np,
  	while (!of_parse_phandle_with_args(np, "ingenic,pincfg",
  	                                   "#ingenic,pincfg-cells", index++,
  	                                   &out_args)) {
@@ -690,7 +732,7 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e
  		if (!gc) {
  			return -EINVAL;
  		}
-@@ -1165,6 +1164,7 @@ static int ingenic_dt_node_to_map(struct pinctrl_dev *pctldev,
+@@ -1165,6 +1159,7 @@ static int ingenic_dt_node_to_map(struct pinctrl_dev *pctldev,
  {
  	struct ingenic_pinctrl *pctl = pinctrl_dev_get_drvdata(pctldev);
  	struct gpio_chip *gc;
@@ -698,7 +740,7 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e
  	struct ingenic_gpio_chip *jzgc;
  	struct device_node *node;
  	struct ingenic_pinctrl_group *grp;
-@@ -1197,7 +1197,10 @@ static int ingenic_dt_node_to_map(struct pinctrl_dev *pctldev,
+@@ -1197,7 +1192,10 @@ static int ingenic_dt_node_to_map(struct pinctrl_dev *pctldev,
  	}
  	while (!of_parse_phandle_with_args(np_config, "ingenic,pincfg",
  	                                   "#ingenic,pincfg-cells", index++, &out_args)) {
@@ -710,7 +752,7 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e
  		if (!gc) {
  			return -ENOMEM;
  		}
-@@ -1537,6 +1540,7 @@ static int ingenic_init_group(struct device *dev, struct device_node *np,
+@@ -1537,6 +1535,7 @@ static int ingenic_init_group(struct device *dev, struct device_node *np,
                                struct ingenic_pinctrl_group *grp)
  {
  	struct device_node *gpio_np = NULL;
@@ -718,7 +760,7 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e
  	struct of_phandle_args out_args;
  	u32 func;
  	int pin, idx = 0, index = 0;
-@@ -1559,7 +1563,10 @@ static int ingenic_init_group(struct device *dev, struct device_node *np,
+@@ -1559,7 +1558,10 @@ static int ingenic_init_group(struct device *dev, struct device_node *np,
  	if (!gpio_np) {
  		return 0;
  	}
@@ -730,7 +772,7 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e
  	if (!grp->gc) {
  		return -EINVAL;
  	}
-@@ -2155,7 +2162,7 @@ static int ingenic_gpio_suspend_set(struct ingenic_gpio_chip *jzgc)
+@@ -2155,7 +2157,7 @@ static int ingenic_gpio_suspend_set(struct ingenic_gpio_chip *jzgc)
  	return 0;
  }
  
@@ -739,7 +781,7 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e
  {
  	struct ingenic_pinctrl *pctl = gpctl;
  	int idx;
-@@ -2188,7 +2195,7 @@ static void ingenic_check_wakeup_gpio(struct ingenic_gpio_chip *jzgc)
+@@ -2188,7 +2190,7 @@ static void ingenic_check_wakeup_gpio(struct ingenic_gpio_chip *jzgc)
  	}
  }
  
@@ -748,7 +790,7 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e
  {
  	struct ingenic_pinctrl *pctl = gpctl;
  	int idx;
-@@ -2217,11 +2224,15 @@ static void ingenic_pinctrl_resume(void)
+@@ -2217,11 +2219,15 @@ static void ingenic_pinctrl_resume(void)
  #define ingenic_pinctrl_resume  NULL
  #endif
  
@@ -765,7 +807,7 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e
  static const struct ingenic_priv common_priv_data[] = {
  	{
  		.have_shadow = true,
-@@ -2349,14 +2360,14 @@ static struct platform_driver ingenic_pinctrl_drv = {
+@@ -2349,14 +2355,14 @@ static struct platform_driver ingenic_pinctrl_drv = {
  
  static int __init ingenic_pinctrl_drv_init(void)
  {
