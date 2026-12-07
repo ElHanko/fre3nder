@@ -21,7 +21,7 @@
     "patch_series": {
       "role": "productive ordered Fre3nder X2000 kernel patch series on the pinned upstream Linux baseline",
       "baseline_ref": "kernel.source.commit",
-      "result_tree": "e4bf6d04e65a581ec0675f44fbdbb48fd5e8b5c6",
+      "result_tree": "0f21d5455d83cceed4893fc9dbc97807e934d681",
       "patches": [
         {
           "order": 1,
@@ -59,7 +59,7 @@
           "order": 5,
           "role": "Fre3nder Ender-3 V3 KE board integration, forward-ported to Linux v7.3.4",
           "patch": "patches/kernel/0005-x2000-board.patch",
-          "patch_sha256": "ee68db4f4f35f80b4e0be233da740dbc332e8f300bba8f4d2a469d0d090e2039"
+          "patch_sha256": "179971143f1db0167b5330be18f42ff1e1c16cedcc000d8a880d4ec78a65ac16"
         }
       ]
     },

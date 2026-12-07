@@ -4498,7 +4498,7 @@ index 7766f76412f269b393fb44872239bda37e4be588..26275e629079c966f82354945ee7f549
  
  #ifdef CONFIG_PM
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/displays/panel-ender3-v3-ke-480x272.c b/module_drivers/drivers/video/fbdev/ingenic/displays/panel-ender3-v3-ke-480x272.c
-index 4cc14e8ddf564886f9d160a4f3614d5616544e74..2d1b73db62f0a6f25b629fcad5d5d8f705a89f55 100644
+index 4cc14e8ddf564886f9d160a4f3614d5616544e74..dc6e4d17b2d823b51686dfb30d514457cb23f40c 100644
 --- a/module_drivers/drivers/video/fbdev/ingenic/displays/panel-ender3-v3-ke-480x272.c
 +++ b/module_drivers/drivers/video/fbdev/ingenic/displays/panel-ender3-v3-ke-480x272.c
 @@ -50,9 +50,8 @@
@@ -4513,9 +4513,11 @@ index 4cc14e8ddf564886f9d160a4f3614d5616544e74..2d1b73db62f0a6f25b629fcad5d5d8f7
   *   - Color depth/mode (RGB888 assumed here - could be RGB565/RGB666 on the real
   *     panel; wrong here would show as color-channel banding/miscoloring, not
   *     hardware risk).
-@@ -66,16 +65,15 @@
+@@ -65,20 +64,21 @@
+ 
  #include <linux/init.h>
  #include <linux/module.h>
++#include <linux/mutex.h>
  #include <linux/platform_device.h>
 -#include <linux/gpio.h>
 -#include <linux/of_gpio.h>
@@ -4533,12 +4535,20 @@ index 4cc14e8ddf564886f9d160a4f3614d5616544e74..2d1b73db62f0a6f25b629fcad5d5d8f7
  };
  
  static struct panel_dev *panel;
-@@ -91,15 +89,15 @@ static void panel_enable(void *p)
++static DEFINE_MUTEX(panel_lock);
+ 
+ static void panel_init(void *p)
  {
+@@ -89,27 +89,35 @@ static void panel_init(void *p)
+ 
+ static void panel_enable(void *p)
+ {
++	mutex_lock(&panel_lock);
  	if (!panel)
- 		return;
+-		return;
 -	if (gpio_is_valid(panel->vdd_en_gpio))
 -		gpio_direction_output(panel->vdd_en_gpio, 1);
++		goto out;
 +	if (panel->vdd_en_gpio)
 +		gpiod_direction_output_raw(panel->vdd_en_gpio, 1);
  	/* Real panel reset pulse timing not confirmed - 10ms low, 10ms settle
@@ -4553,41 +4563,56 @@ index 4cc14e8ddf564886f9d160a4f3614d5616544e74..2d1b73db62f0a6f25b629fcad5d5d8f7
 +		gpiod_direction_output_raw(panel->rst_gpio, 1);
  		mdelay(10);
  	}
- }
-@@ -108,8 +106,8 @@ static void panel_disable(void *p)
- {
- 	if (!panel)
- 		return;
--	if (gpio_is_valid(panel->vdd_en_gpio))
--		gpio_direction_output(panel->vdd_en_gpio, 0);
-+	if (panel->vdd_en_gpio)
++out:
++	mutex_unlock(&panel_lock);
++}
++
++static void panel_disable_locked(void)
++{
++	if (panel && panel->vdd_en_gpio)
 +		gpiod_direction_output_raw(panel->vdd_en_gpio, 0);
  }
  
+ static void panel_disable(void *p)
+ {
+-	if (!panel)
+-		return;
+-	if (gpio_is_valid(panel->vdd_en_gpio))
+-		gpio_direction_output(panel->vdd_en_gpio, 0);
++	mutex_lock(&panel_lock);
++	panel_disable_locked();
++	mutex_unlock(&panel_lock);
+ }
+ 
  static struct lcd_panel_ops panel_ops = {
-@@ -183,7 +181,6 @@ struct lcd_panel lcd_panel = {
+@@ -183,51 +191,58 @@ struct lcd_panel lcd_panel = {
  
  static int panel_probe(struct platform_device *pdev)
  {
 -	struct device_node *np = pdev->dev.of_node;
++	struct panel_dev *state;
  	int ret;
  
- 	panel = devm_kzalloc(&pdev->dev, sizeof(*panel), GFP_KERNEL);
-@@ -191,28 +188,22 @@ static int panel_probe(struct platform_device *pdev)
+-	panel = devm_kzalloc(&pdev->dev, sizeof(*panel), GFP_KERNEL);
+-	if (!panel)
++	state = devm_kzalloc(&pdev->dev, sizeof(*state), GFP_KERNEL);
++	if (!state)
  		return -ENOMEM;
- 	panel->dev = &pdev->dev;
- 
+-	panel->dev = &pdev->dev;
+-
 -	panel->vdd_en_gpio = of_get_named_gpio(np, "ingenic,vdd-en-gpio", 0);
 -	if (gpio_is_valid(panel->vdd_en_gpio)) {
 -		ret = devm_gpio_request_one(&pdev->dev, panel->vdd_en_gpio,
 -					     GPIOF_DIR_OUT, "lcd_vdd_en");
 -		if (ret < 0) {
 -			dev_err(&pdev->dev, "Failed to request vdd_en pin!\n");
-+	panel->vdd_en_gpio = devm_gpiod_get_optional(&pdev->dev, "ingenic,vdd-en", GPIOD_ASIS);
-+	if (IS_ERR(panel->vdd_en_gpio))
-+		return PTR_ERR(panel->vdd_en_gpio);
-+	if (panel->vdd_en_gpio) {
-+		ret = gpiod_direction_output_raw(panel->vdd_en_gpio, 0);
++	state->dev = &pdev->dev;
++
++	state->vdd_en_gpio = devm_gpiod_get_optional(&pdev->dev, "ingenic,vdd-en", GPIOD_ASIS);
++	if (IS_ERR(state->vdd_en_gpio))
++		return PTR_ERR(state->vdd_en_gpio);
++	if (state->vdd_en_gpio) {
++		ret = gpiod_direction_output_raw(state->vdd_en_gpio, 0);
 +		if (ret)
  			return ret;
 -		}
@@ -4601,11 +4626,11 @@ index 4cc14e8ddf564886f9d160a4f3614d5616544e74..2d1b73db62f0a6f25b629fcad5d5d8f7
 -					     GPIOF_DIR_OUT, "lcd_rst");
 -		if (ret < 0) {
 -			dev_err(&pdev->dev, "Failed to request rst pin!\n");
-+	panel->rst_gpio = devm_gpiod_get_optional(&pdev->dev, "ingenic,rst", GPIOD_ASIS);
-+	if (IS_ERR(panel->rst_gpio))
-+		return PTR_ERR(panel->rst_gpio);
-+	if (panel->rst_gpio) {
-+		ret = gpiod_direction_output_raw(panel->rst_gpio, 0);
++	state->rst_gpio = devm_gpiod_get_optional(&pdev->dev, "ingenic,rst", GPIOD_ASIS);
++	if (IS_ERR(state->rst_gpio))
++		return PTR_ERR(state->rst_gpio);
++	if (state->rst_gpio) {
++		ret = gpiod_direction_output_raw(state->rst_gpio, 0);
 +		if (ret)
  			return ret;
 -		}
@@ -4613,17 +4638,38 @@ index 4cc14e8ddf564886f9d160a4f3614d5616544e74..2d1b73db62f0a6f25b629fcad5d5d8f7
 -		dev_warn(&pdev->dev, "invalid gpio rst: %d\n", panel->rst_gpio);
  	}
  
++	mutex_lock(&panel_lock);
++	if (panel) {
++		mutex_unlock(&panel_lock);
++		return -EBUSY;
++	}
++	panel = state;
++	mutex_unlock(&panel_lock);
++
  	ret = ingenicfb_register_panel(&lcd_panel);
-@@ -224,10 +215,10 @@ static int panel_probe(struct platform_device *pdev)
+-	if (ret < 0) {
+-		dev_err(&pdev->dev, "Failed to register lcd panel!\n");
+-		return ret;
++	if (ret) {
++		mutex_lock(&panel_lock);
++		panel_disable_locked();
++		panel = NULL;
++		mutex_unlock(&panel_lock);
++		return dev_err_probe(&pdev->dev, ret, "failed to register lcd panel\n");
+ 	}
+ 
  	return 0;
  }
  
 -static int panel_remove(struct platform_device *pdev)
 +static void panel_remove(struct platform_device *pdev)
  {
- 	panel_disable(NULL);
+-	panel_disable(NULL);
 -	return 0;
-+	return;
++	mutex_lock(&panel_lock);
++	panel_disable_locked();
++	panel = NULL;
++	mutex_unlock(&panel_lock);
  }
  
  static const struct of_device_id panel_of_match[] = {
