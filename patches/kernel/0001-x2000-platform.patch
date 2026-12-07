@@ -29491,7 +29491,7 @@ index 091bfcfef753019f42f3d445455e4e1bab12e9ad..dbe7ac34e7250f7b4ccf8e8749f62ce9
  
  static void dwc2_check_param_otg_cap(struct dwc2_hsotg *hsotg)
 diff --git a/drivers/usb/dwc2/platform.c b/drivers/usb/dwc2/platform.c
-index ef0d7307703473ee0d17085fdfe361898c8aedcd..826ad40ad651b23ce4b8337ed5c2f9c56e8db103 100644
+index ef0d7307703473ee0d17085fdfe361898c8aedcd..ec96967390885edca5e39b262164f6a1b9687993 100644
 --- a/drivers/usb/dwc2/platform.c
 +++ b/drivers/usb/dwc2/platform.c
 @@ -101,16 +101,10 @@ static int __dwc2_lowlevel_hw_enable(struct dwc2_hsotg *hsotg)
@@ -29545,7 +29545,15 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..826ad40ad651b23ce4b8337ed5c2f9c5
  		if (IS_ERR(hsotg->uphy)) {
  			ret = PTR_ERR(hsotg->uphy);
  			switch (ret) {
-@@ -269,15 +253,10 @@ static int dwc2_lowlevel_hw_init(struct dwc2_hsotg *hsotg)
+@@ -266,18 +250,18 @@ static int dwc2_lowlevel_hw_init(struct dwc2_hsotg *hsotg)
+ 		}
+ 	}
+ 
++	/* The legacy PHY reference alone does not order driver unbind. */
++	if (hsotg->uphy &&
++	    !device_link_add(hsotg->dev, hsotg->uphy->dev, DL_FLAG_AUTOPROBE_CONSUMER))
++		return dev_err_probe(hsotg->dev, -EINVAL, "cannot link USB PHY supplier\n");
++
  	hsotg->plat = dev_get_platdata(hsotg->dev);
  
  	/* Clock */
@@ -29562,7 +29570,7 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..826ad40ad651b23ce4b8337ed5c2f9c5
  	/* Regulators */
  	for (i = 0; i < ARRAY_SIZE(hsotg->supplies); i++)
  		hsotg->supplies[i].supply = dwc2_hsotg_supply_names[i];
-@@ -346,9 +325,6 @@ static void dwc2_driver_remove(struct platform_device *dev)
+@@ -346,9 +330,6 @@ static void dwc2_driver_remove(struct platform_device *dev)
  
  	dwc2_drd_exit(hsotg);
  
@@ -29572,7 +29580,7 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..826ad40ad651b23ce4b8337ed5c2f9c5
  	if (hsotg->ll_hw_enabled)
  		dwc2_lowlevel_hw_disable(hsotg);
  }
-@@ -424,6 +400,30 @@ int dwc2_check_core_version(struct dwc2_hsotg *hsotg)
+@@ -424,6 +405,30 @@ int dwc2_check_core_version(struct dwc2_hsotg *hsotg)
  	return 0;
  }
  
@@ -29603,7 +29611,7 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..826ad40ad651b23ce4b8337ed5c2f9c5
  /**
   * dwc2_driver_probe() - Called when the DWC_otg core is bound to the DWC_otg
   * driver
-@@ -540,30 +540,6 @@ static int dwc2_driver_probe(struct platform_device *dev)
+@@ -540,30 +545,6 @@ static int dwc2_driver_probe(struct platform_device *dev)
  	if (retval)
  		goto error;
  
@@ -29634,7 +29642,7 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..826ad40ad651b23ce4b8337ed5c2f9c5
  	retval = dwc2_drd_init(hsotg);
  	if (retval) {
  		dev_err_probe(hsotg->dev, retval, "failed to initialize dual-role\n");
-@@ -638,8 +614,6 @@ error_drd:
+@@ -638,8 +619,6 @@ error_drd:
  	dwc2_drd_exit(hsotg);
  
  error_init:
@@ -29643,7 +29651,7 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..826ad40ad651b23ce4b8337ed5c2f9c5
  error:
  	if (hsotg->ll_hw_enabled)
  		dwc2_lowlevel_hw_disable(hsotg);
-@@ -661,36 +635,7 @@ static int __maybe_unused dwc2_suspend(struct device *dev)
+@@ -661,36 +640,7 @@ static int __maybe_unused dwc2_suspend(struct device *dev)
  
  	dwc2_drd_suspend(dwc2);
  
@@ -29681,7 +29689,7 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..826ad40ad651b23ce4b8337ed5c2f9c5
  
  	if (is_device_mode)
  		ret = dwc2_gadget_backup_critical_registers(dwc2);
-@@ -754,30 +699,7 @@ static int __maybe_unused dwc2_resume(struct device *dev)
+@@ -754,30 +704,7 @@ static int __maybe_unused dwc2_resume(struct device *dev)
  			return ret;
  	}
  
@@ -29712,7 +29720,7 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..826ad40ad651b23ce4b8337ed5c2f9c5
  
  	if (!dwc2->role_sw) {
  		/* Need to restore FORCEDEVMODE/FORCEHOSTMODE */
-@@ -802,6 +724,7 @@ static struct platform_driver dwc2_platform_driver = {
+@@ -802,6 +729,7 @@ static struct platform_driver dwc2_platform_driver = {
  		.of_match_table = dwc2_of_match_table,
  		.acpi_match_table = ACPI_PTR(dwc2_acpi_match),
  		.pm = &dwc2_dev_pm_ops,

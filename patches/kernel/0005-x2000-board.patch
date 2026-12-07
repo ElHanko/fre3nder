@@ -4021,7 +4021,7 @@ index 75962c21ca09d33fd7df015d01ca2963f007785f..dfcbeb7fce228593724de9f8bba1ab5b
  	return 0;
  }
 diff --git a/module_drivers/drivers/usb/phy/phy-ingenic-x2000.c b/module_drivers/drivers/usb/phy/phy-ingenic-x2000.c
-index 4c223aa3cadf7cace0f8b4806afb2c92659fb8e8..312c736978cfbeb3ab9c3327a8cffea709f9cd10 100644
+index 4c223aa3cadf7cace0f8b4806afb2c92659fb8e8..dfaa5b47f42b234a647a41412fec52e6fc56e0ca 100644
 --- a/module_drivers/drivers/usb/phy/phy-ingenic-x2000.c
 +++ b/module_drivers/drivers/usb/phy/phy-ingenic-x2000.c
 @@ -23,7 +23,7 @@
@@ -4059,7 +4059,7 @@ index 4c223aa3cadf7cace0f8b4806afb2c92659fb8e8..312c736978cfbeb3ab9c3327a8cffea7
  static int x2000_priv_data_init(struct usb_phy_data *usb_phy)
  {
  	usb_cpm_set_bit(usb_phy, SRBC_USB_SR, CPM_SRBC);
-@@ -92,7 +96,7 @@ static int x2000_priv_data_init(struct usb_phy_data *usb_phy)
+@@ -92,10 +96,17 @@ static int x2000_priv_data_init(struct usb_phy_data *usb_phy)
  	usb_cpm_set_bit(usb_phy, OPCR_SPENDN0_BIT, CPM_OPCR);
  
  	x2000_usb_phy = usb_phy;
@@ -4068,6 +4068,24 @@ index 4c223aa3cadf7cace0f8b4806afb2c92659fb8e8..312c736978cfbeb3ab9c3327a8cffea7
  	return 0;
  }
  
++static void x2000_priv_data_exit(struct usb_phy_data *usb_phy)
++{
++	unregister_syscore(&x2000_phy_syscore);
++	x2000_usb_phy = NULL;
++	x2000_set_wakeup = 0;
++}
++
+ static int x2000_phy_init(struct usb_phy_data *usb_phy)
+ {
+ 	unsigned int value;
+@@ -143,6 +154,7 @@ static int x2000_phy_get_wakeup(struct usb_phy_data *usb_phy)
+ 
+ struct usb_phy_priv usb_phy_x2000_priv = {
+ 	.priv_data_init = x2000_priv_data_init,
++	.priv_data_exit = x2000_priv_data_exit,
+ 
+ 	.phy_init = x2000_phy_init,
+ 	.phy_set_wakeup = x2000_phy_set_wakeup,
 diff --git a/module_drivers/drivers/usb/phy/phy-ingenic-x2600.c b/module_drivers/drivers/usb/phy/phy-ingenic-x2600.c
 index 08ec17f4285a8c2e52ed10d4a0b91e2092ab9787..83231c14f30feaa77a006684874a255ce0fc2c76 100644
 --- a/module_drivers/drivers/usb/phy/phy-ingenic-x2600.c
@@ -4161,10 +4179,292 @@ index 08ec17f4285a8c2e52ed10d4a0b91e2092ab9787..83231c14f30feaa77a006684874a255c
  }
  
 diff --git a/module_drivers/drivers/usb/phy/phy-ingenic.c b/module_drivers/drivers/usb/phy/phy-ingenic.c
-index 7766f76412f269b393fb44872239bda37e4be588..685cc3acbecbf806a11af647a5ea038a51a806b3 100644
+index 7766f76412f269b393fb44872239bda37e4be588..26275e629079c966f82354945ee7f54943175529 100644
 --- a/module_drivers/drivers/usb/phy/phy-ingenic.c
 +++ b/module_drivers/drivers/usb/phy/phy-ingenic.c
-@@ -625,7 +625,7 @@ static int ingenic_usb_phy_probe(struct platform_device *pdev)
+@@ -181,9 +181,10 @@ static void gpio_vbus_work(struct work_struct *work)
+ {
+ 	struct usb_phy_data *usb_phy =
+ 	    container_of(work, struct usb_phy_data, vbus_work.work);
++	struct usb_gadget *gadget = smp_load_acquire(&usb_phy->phy.otg->gadget);
+ 	int status, vbus;
+ 
+-	if (!usb_phy->phy.otg->gadget) {
++	if (!gadget) {
+ 		return;
+ 	}
+ 
+@@ -203,19 +204,19 @@ static void gpio_vbus_work(struct work_struct *work)
+ 		status = USB_EVENT_VBUS;
+ 		usb_phy->phy.otg->state = OTG_STATE_B_PERIPHERAL;
+ 		usb_phy->phy.last_event = status;
+-		usb_gadget_vbus_connect(usb_phy->phy.otg->gadget);
++		usb_gadget_vbus_connect(gadget);
+ 
+ 		atomic_notifier_call_chain(&usb_phy->phy.notifier,
+-		                           status, usb_phy->phy.otg->gadget);
++		                           status, gadget);
+ 		usb_phy_set_event(&usb_phy->phy, USB_EVENT_ENUMERATED);
+ 	} else {
+-		usb_gadget_vbus_disconnect(usb_phy->phy.otg->gadget);
++		usb_gadget_vbus_disconnect(gadget);
+ 		status = USB_EVENT_NONE;
+ 		usb_phy->phy.otg->state = OTG_STATE_B_IDLE;
+ 		usb_phy->phy.last_event = status;
+ 
+ 		atomic_notifier_call_chain(&usb_phy->phy.notifier,
+-		                           status, usb_phy->phy.otg->gadget);
++		                           status, gadget);
+ 		usb_phy_set_event(&usb_phy->phy, USB_EVENT_NONE);
+ 	}
+ }
+@@ -225,13 +226,13 @@ static irqreturn_t gpio_vbus_irq(int irq, void *data)
+ {
+ 	struct platform_device *pdev = data;
+ 	struct usb_phy_data *usb_phy = platform_get_drvdata(pdev);
+-	struct usb_otg *otg = usb_phy->phy.otg;
++	bool gadget_bound = READ_ONCE(usb_phy->phy.otg->gadget) != NULL;
+ 
+ 	dev_dbg(&pdev->dev, "VBUS %s (gadget: %s)\n",
+ 	        is_vbus_powered(usb_phy) ? "supplied" : "inactive",
+-	        otg->gadget ? otg->gadget->name : "none");
++	        gadget_bound ? "bound" : "none");
+ 
+-	if (otg->gadget) {
++	if (gadget_bound) {
+ 		schedule_delayed_work(&usb_phy->vbus_work, msecs_to_jiffies(100));
+ 	}
+ 
+@@ -305,21 +306,23 @@ static int usb_phy_set_peripheral(struct usb_otg *otg,
+ 	pdev = to_platform_device(usb_phy->dev);
+ 
+ 	if (!gadget) {
+-		dev_dbg(&pdev->dev, "unregistering gadget '%s'\n",
+-		        otg->gadget->name);
++		struct usb_gadget *old = READ_ONCE(otg->gadget);
+ 
+-		usb_gadget_vbus_disconnect(otg->gadget);
++		WRITE_ONCE(otg->gadget, NULL);
++		if (usb_phy->vbus_gpiod) {
++			synchronize_irq(usb_phy->vbus_irq);
++			cancel_delayed_work_sync(&usb_phy->vbus_work);
++		}
++		if (old)
++			usb_gadget_vbus_disconnect(old);
+ 		otg->state = OTG_STATE_UNDEFINED;
+-
+-		otg->gadget = NULL;
+ 		return 0;
+ 	}
+ 
+-	otg->gadget = gadget;
++	/* Initialize the disconnected state before publishing the gadget. */
++	usb_phy->vbus = 0;
++	smp_store_release(&otg->gadget, gadget);
+ 	dev_dbg(&pdev->dev, "registered gadget '%s'\n", gadget->name);
+-
+-	/* initialize connection state */
+-	usb_phy->vbus = 0; /* start with disconnected */
+ 	if (usb_phy->vbus_gpiod) {
+ 		gpio_vbus_irq(usb_phy->vbus_irq, pdev);
+ 	}
+@@ -410,6 +413,27 @@ static int device_remove_node(struct device *dev, struct device_attribute **attr
+ 	return 0;
+ }
+ 
++static void ingenic_usb_phy_cancel_work(void *data)
++{
++	struct usb_phy_data *usb_phy = data;
++
++	cancel_delayed_work_sync(&usb_phy->vbus_work);
++	cancel_delayed_work_sync(&usb_phy->id_work);
++}
++
++static void ingenic_usb_phy_priv_exit(void *data)
++{
++	struct usb_phy_data *usb_phy = data;
++
++	if (usb_phy->phy_priv->priv_data_exit)
++		usb_phy->phy_priv->priv_data_exit(usb_phy);
++}
++
++static void ingenic_usb_phy_disable_wakeup(void *data)
++{
++	device_init_wakeup(data, false);
++}
++
+ /* platform driver interface */
+ static int ingenic_usb_phy_probe(struct platform_device *pdev)
+ {
+@@ -437,26 +461,26 @@ static int ingenic_usb_phy_probe(struct platform_device *pdev)
+ 		return -ENODEV;
+ 	}
+ 	usb_phy->cpm_base = devm_ioremap(dev, res->start, resource_size(res));
+-	if (IS_ERR(usb_phy->cpm_base)) {
++	if (!usb_phy->cpm_base) {
+ 		dev_err(dev, "fail ioremap memory resource\n");
+-		return PTR_ERR(usb_phy->cpm_base);
++		return -ENOMEM;
+ 	}
+ 
+ 	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
+ 	if (res) {
+ 		usb_phy->phy_base = devm_ioremap(dev, res->start, resource_size(res));
+-		if (IS_ERR(usb_phy->phy_base)) {
++		if (!usb_phy->phy_base) {
+ 			dev_err(dev, "fail ioremap memory resource\n");
+-			return PTR_ERR(usb_phy->phy_base);
++			return -ENOMEM;
+ 		}
+ 	}
+ 
+ 	res = platform_get_resource(pdev, IORESOURCE_MEM, 2);   //controller base
+ 	if (res) {
+ 		usb_phy->controller_base = devm_ioremap(dev, res->start, resource_size(res));
+-		if (IS_ERR(usb_phy->controller_base)) {
++		if (!usb_phy->controller_base) {
+ 			dev_err(dev, "fail ioremap memory resource\n");
+-			return PTR_ERR(usb_phy->controller_base);
++			return -ENOMEM;
+ 		}
+ 	}
+ 
+@@ -489,11 +513,8 @@ static int ingenic_usb_phy_probe(struct platform_device *pdev)
+ 	spin_lock_init(&usb_phy->sw_switch_id_lock);
+ 
+ 	usb_phy->gate_clk = devm_clk_get(&pdev->dev, "gate_usbphy");
+-	if (IS_ERR(usb_phy->gate_clk)) {
+-		usb_phy->gate_clk = NULL;
+-		dev_err(dev, "cannot get usbphy clock !\n");
+-		return -ENODEV;
+-	}
++	if (IS_ERR(usb_phy->gate_clk))
++		return dev_err_probe(dev, PTR_ERR(usb_phy->gate_clk), "cannot get USB PHY clock\n");
+ 
+ 	usb_phy->drvvbus_gpiod = devm_gpiod_get_optional(dev, "ingenic,drvvbus", GPIOD_OUT_LOW);
+ 	if (IS_ERR(usb_phy->drvvbus_gpiod)) {
+@@ -514,16 +535,9 @@ static int ingenic_usb_phy_probe(struct platform_device *pdev)
+ 
+ 	if (usb_phy->vbus_gpiod) {
+ 		gpiod_set_consumer_name(usb_phy->vbus_gpiod, "vbus_detect");
+-		INIT_DELAYED_WORK(&usb_phy->vbus_work, gpio_vbus_work);
+ 		usb_phy->vbus_irq = gpiod_to_irq(usb_phy->vbus_gpiod);
+-
+-		err = devm_request_irq(dev, usb_phy->vbus_irq, gpio_vbus_irq, VBUS_IRQ_FLAGS,
+-		                       "vbus_detect", pdev);
+-		if (err) {
+-			dev_err(dev, "can't request vbus irq %i, err: %d\n",
+-			        usb_phy->vbus_irq, err);
+-			return err;
+-		}
++		if (usb_phy->vbus_irq < 0)
++			return usb_phy->vbus_irq;
+ 	}
+ 
+ 	usb_phy->id_gpiod = devm_gpiod_get_optional(dev, "ingenic,id-dete", GPIOD_IN);
+@@ -535,24 +549,12 @@ static int ingenic_usb_phy_probe(struct platform_device *pdev)
+ 
+ 	if (usb_phy->id_gpiod) {
+ 		gpiod_set_consumer_name(usb_phy->id_gpiod, "id_detect");
+-		INIT_DELAYED_WORK(&usb_phy->id_work, gpio_id_work);
+ 		usb_phy->id_irq = gpiod_to_irq(usb_phy->id_gpiod);
+-
+-		err = devm_request_irq(dev, usb_phy->id_irq, gpio_id_irq, ID_IRQ_FLAGS,
+-		                       "id_detect", pdev);
+-		if (err) {
+-			dev_err(dev, "can't request id irq %i, err: %d\n",
+-			        usb_phy->id_irq, err);
+-			return err;
+-		}
+-
+-		/* Make sure the id state updates work the first time. */
++		if (usb_phy->id_irq < 0)
++			return usb_phy->id_irq;
+ 		usb_phy->id = -1;
+-		gpio_id_irq(usb_phy->id_irq, pdev);
+ 	}
+ 
+-	device_init_wakeup(dev, true);
+-
+ 	if (of_find_property(dev->of_node, "enable-vbus-wakeup", NULL)) {
+ 		usb_phy->vbus_wakeup = true;
+ 	}
+@@ -594,23 +596,55 @@ static int ingenic_usb_phy_probe(struct platform_device *pdev)
+ 		if (usb_phy->wakeup_gpiod) {
+ 			gpiod_set_consumer_name(usb_phy->wakeup_gpiod, "usb_wakeup");
+ 			usb_phy->wakeup_irq = gpiod_to_irq(usb_phy->wakeup_gpiod);
+-			err = devm_request_irq(dev, usb_phy->wakeup_irq, usb_wakeup_irq_handler,
+-			                       WAKEUP_IRQ_FLAGS, "usb_wakeup", usb_phy);
+-			if (err) {
+-				dev_err(dev, "can't request usb wakeup irq, err: %d\n", err);
+-				return err;
+-			}
+-
+-			disable_irq(usb_phy->wakeup_irq);
++			if (usb_phy->wakeup_irq < 0)
++				return usb_phy->wakeup_irq;
+ 		}
+ 	}
+ 
++	err = device_init_wakeup(dev, true);
++	if (err)
++		return err;
++	err = devm_add_action_or_reset(dev, ingenic_usb_phy_disable_wakeup, dev);
++	if (err)
++		return err;
++
+ 	err = usb_phy->phy_priv->priv_data_init(usb_phy);
+ 	if (err) {
+ 		dev_err(dev, "priv_data_init fail, err: %d\n", err);
+ 		return err;
+ 	}
+ 
++	err = devm_add_action_or_reset(dev, ingenic_usb_phy_priv_exit, usb_phy);
++	if (err)
++		return err;
++
++	INIT_DELAYED_WORK(&usb_phy->vbus_work, gpio_vbus_work);
++	INIT_DELAYED_WORK(&usb_phy->id_work, gpio_id_work);
++	/* IRQ actions are released first, then work, then private PHY state. */
++	err = devm_add_action_or_reset(dev, ingenic_usb_phy_cancel_work, usb_phy);
++	if (err)
++		return err;
++
++	if (usb_phy->vbus_gpiod) {
++		err = devm_request_irq(dev, usb_phy->vbus_irq, gpio_vbus_irq,
++				       VBUS_IRQ_FLAGS, "vbus_detect", pdev);
++		if (err)
++			return dev_err_probe(dev, err, "cannot request VBUS IRQ\n");
++	}
++	if (usb_phy->id_gpiod) {
++		err = devm_request_irq(dev, usb_phy->id_irq, gpio_id_irq,
++				       ID_IRQ_FLAGS, "id_detect", pdev);
++		if (err)
++			return dev_err_probe(dev, err, "cannot request USB ID IRQ\n");
++	}
++	if (usb_phy->wakeup_gpiod) {
++		err = devm_request_irq(dev, usb_phy->wakeup_irq, usb_wakeup_irq_handler,
++				       WAKEUP_IRQ_FLAGS, "usb_wakeup", usb_phy);
++		if (err)
++			return dev_err_probe(dev, err, "cannot request USB wake IRQ\n");
++		disable_irq(usb_phy->wakeup_irq);
++	}
++
+ 	/* only active when a gadget is registered */
+ 	err = usb_add_phy_dev(&usb_phy->phy);
+ 	if (err) {
+@@ -618,6 +652,10 @@ static int ingenic_usb_phy_probe(struct platform_device *pdev)
+ 		return err;
+ 	}
+ 
++	/* Make sure the ID state updates even before the first GPIO edge. */
++	if (usb_phy->id_gpiod)
++		gpio_id_irq(usb_phy->id_irq, pdev);
++
+ 	if (!usb_phy->disable_sw_switch_id) {
+ 		device_create_node(&pdev->dev, usb_phy_attributes);
+ 	}
+@@ -625,29 +663,13 @@ static int ingenic_usb_phy_probe(struct platform_device *pdev)
  	return 0;
  }
  
@@ -4173,12 +4473,27 @@ index 7766f76412f269b393fb44872239bda37e4be588..685cc3acbecbf806a11af647a5ea038a
  {
  	struct usb_phy_data *usb_phy = platform_get_drvdata(pdev);
  
-@@ -647,7 +647,7 @@ static int ingenic_usb_phy_remove(struct platform_device *pdev)
+-	device_init_wakeup(&pdev->dev, 0);
+-
+-	if (usb_phy->vbus_gpiod) {
+-		cancel_delayed_work_sync(&usb_phy->vbus_work);
+-	}
+-
+-	if (usb_phy->id_gpiod) {
+-		cancel_delayed_work_sync(&usb_phy->id_work);
+-	}
+-
+-	usb_phy->phy_priv->priv_data_exit(usb_phy);
+-
+-	usb_remove_phy(&usb_phy->phy);
+-
+-	if (!usb_phy->disable_sw_switch_id) {
++	if (!usb_phy->disable_sw_switch_id)
  		device_remove_node(usb_phy->dev, usb_phy_attributes);
- 	}
- 
+-	}
+-
 -	return 0;
-+	return;
++	usb_remove_phy(&usb_phy->phy);
  }
  
  #ifdef CONFIG_PM
