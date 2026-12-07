@@ -3412,10 +3412,10 @@ index 0000000000000000000000000000000000000000..9eef4476a92a66c0916bd290cbc5e115
 +}
 diff --git a/arch/mips/xburst2/core/smp.c b/arch/mips/xburst2/core/smp.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..781907464c3770ae3822f6acaf44a7feca31754c
+index 0000000000000000000000000000000000000000..5cb424bb0dd3f6cd00f2a6dabf358ee6d7c981b1
 --- /dev/null
 +++ b/arch/mips/xburst2/core/smp.c
-@@ -0,0 +1,509 @@
+@@ -0,0 +1,519 @@
 +/*
 + * Copyright (C) 2001, 2002, 2003 Broadcom Corporation
 + *
@@ -3557,6 +3557,9 @@ index 0000000000000000000000000000000000000000..781907464c3770ae3822f6acaf44a7fe
 +		dump_stack();
 +		while (1);
 +	}
++	if (IS_ENABLED(CONFIG_SOC_X2000))
++		cpu_set_core(&current_cpu_data, 0);
++
 +	pr_info("#### now starting init for cpu : %d\n", cpu);
 +	clear_c0_cause(CAUSEF_IP);
 +	clear_c0_status(ST0_IM);
@@ -3715,6 +3718,13 @@ index 0000000000000000000000000000000000000000..781907464c3770ae3822f6acaf44a7fe
 +static void __init xburst2_smp_setup(void)
 +{
 +	int i, num;
++
++	if (IS_ENABLED(CONFIG_SOC_X2000)) {
++		/* The two X2000 logical CPUs share one physical XBurst2 core. */
++		cpu_set_core(&current_cpu_data, 0);
++		smp_num_siblings = 2;
++	}
++
 +	//set smp all core register disable.
 +	set_ccu_mimr(0);
 +	//note:core reset register and core0 shouldn't be set.
