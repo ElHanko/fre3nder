@@ -79879,12 +79879,14 @@ index 0000000000000000000000000000000000000000..b6e71781895885f4b1cc7ef59d71016f
 +*/
 diff --git a/scripts/pic2logo.c b/scripts/pic2logo.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c3e0a3007daf10709d05f5837fe9e20ff3f8b7b
+index 0000000000000000000000000000000000000000..f6a76764209e3a313b42e2229e9eb7cb540d20d0
 --- /dev/null
 +++ b/scripts/pic2logo.c
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,172 @@
 +#include <stdlib.h>
 +#include <stdio.h>
++#include <fcntl.h>
++#include <unistd.h>
 +
 +
 +#define STB_IMAGE_IMPLEMENTATION
@@ -79954,6 +79956,7 @@ index 0000000000000000000000000000000000000000..2c3e0a3007daf10709d05f5837fe9e20
 +		size_t word;
 +		struct _logo_info info;
 +		FILE *file;
++		int fd;
 +
 +		info.width = width;
 +		info.height = height;
@@ -79961,8 +79964,14 @@ index 0000000000000000000000000000000000000000..2c3e0a3007daf10709d05f5837fe9e20
 +		info.background_color = backcolor;
 +		info.p8 = 0;
 +
-+		file = fopen(output, "wb");
++		fd = open(output, O_WRONLY | O_CREAT | O_TRUNC, 0644);
++		if (fd < 0) {
++			stbi_image_free(data);
++			return -1;
++		}
++		file = fdopen(fd, "wb");
 +		if (!file) {
++			close(fd);
 +			stbi_image_free(data);
 +			return -1;
 +		}
