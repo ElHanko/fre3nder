@@ -31521,10 +31521,10 @@ index 0000000000000000000000000000000000000000..56d180842e5ae52e40c4be707c2760f3
 +#endif /* __SAMSUNG_CLK_PLL_H */
 diff --git a/module_drivers/drivers/clk/ingenic-v2/clk-pll-v1.c b/module_drivers/drivers/clk/ingenic-v2/clk-pll-v1.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..948760484e409d6ad54db8c1eb611f00fc90146e
+index 0000000000000000000000000000000000000000..8417ebd528866df6303b5abb4821f12491835bb9
 --- /dev/null
 +++ b/module_drivers/drivers/clk/ingenic-v2/clk-pll-v1.c
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,194 @@
 +#include <linux/err.h>
 +#include <linux/hrtimer.h>
 +#include <linux/delay.h>
@@ -31684,15 +31684,19 @@ index 0000000000000000000000000000000000000000..948760484e409d6ad54db8c1eb611f00
 +		                          pll->rate_count *
 +		                          sizeof(struct ingenic_pll_rate_table),
 +		                          GFP_KERNEL);
-+		WARN(!pll->rate_table,
-+		     "%s: could not allocate rate table for %s\n",
-+		     __func__, pll_clk->name);
++		if (!pll->rate_table) {
++			pr_err("%s: could not allocate rate table for %s\n",
++			       __func__, pll_clk->dev_name);
++			kfree(pll);
++			return;
++		}
 +	}
 +
 +	clk = clk_register(NULL, &pll->hw);
 +	if (IS_ERR(clk)) {
 +		pr_err("%s: failed to register pll clock %s : %ld\n",
 +		       __func__, pll_clk->dev_name, PTR_ERR(clk));
++		kfree(pll->rate_table);
 +		kfree(pll);
 +		return;
 +	}
