@@ -21,13 +21,13 @@
     "patch_series": {
       "role": "productive ordered Fre3nder X2000 kernel patch series on the pinned upstream Linux baseline",
       "baseline_ref": "kernel.source.commit",
-      "result_tree": "47e1e29dfd15825083ae18aa2edae3f6ca972b82",
+      "result_tree": "97ff1be51de9356e4849b8b3fc65bc722e3a71b8",
       "patches": [
         {
           "order": 1,
           "role": "retained Ingenic-derived X2000 platform support after Fre3nder pruning and upstream forward-porting",
           "patch": "patches/kernel/0001-x2000-platform.patch",
-          "patch_sha256": "f95ba9ddc4f4111edfa8e9907211151ad6ba473950c0d1c367af630720a66640",
+          "patch_sha256": "c9050ce591d12ae4cf0d22447f82103c4518c80557c797954bc56f1ee8174a3d",
           "derived_from_repository": "https://github.com/Llixuma/ingenic-linux-kernel6.6-x2000-v1.0-20250221",
           "derived_from_commit": "a98c2e1f22e4263ddd4153a4eca4db4dcfd2777b"
         },

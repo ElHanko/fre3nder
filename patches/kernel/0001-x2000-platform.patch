@@ -3412,10 +3412,10 @@ index 0000000000000000000000000000000000000000..9eef4476a92a66c0916bd290cbc5e115
 +}
 diff --git a/arch/mips/xburst2/core/smp.c b/arch/mips/xburst2/core/smp.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..5cb424bb0dd3f6cd00f2a6dabf358ee6d7c981b1
+index 0000000000000000000000000000000000000000..cfcf0c4394ee43fc6fa4ba782f233b94888d6203
 --- /dev/null
 +++ b/arch/mips/xburst2/core/smp.c
-@@ -0,0 +1,519 @@
+@@ -0,0 +1,550 @@
 +/*
 + * Copyright (C) 2001, 2002, 2003 Broadcom Corporation
 + *
@@ -3533,9 +3533,8 @@ index 0000000000000000000000000000000000000000..5cb424bb0dd3f6cd00f2a6dabf358ee6
 +	return IRQ_HANDLED;
 +}
 +
-+void percpu_mailbox_init(int cpu)
++static void percpu_mailbox_init(int cpu)
 +{
-+	smp_core.mailbox[cpu].iobase = ioremap(CCU_IO_BASE + cpu * 4 + 0x1000, 4);
 +	raw_spin_lock_init(&smp_core.mailbox[cpu].lock);
 +	*this_cpu_ptr(smp_core.percpu_mailbox) = &smp_core.mailbox[cpu];
 +	writel(0, smp_core.mailbox[cpu].iobase);
@@ -3627,12 +3626,14 @@ index 0000000000000000000000000000000000000000..5cb424bb0dd3f6cd00f2a6dabf358ee6
 +	local_irq_enable();
 +	pr_info("[SMP] slave cpu%d start up finished.\n", smp_processor_id());
 +}
-+static void build_bounce_code(struct xburst2_smp *smp)
++static int build_bounce_code(struct xburst2_smp *smp)
 +{
 +	unsigned long *spp, *gpp;
 +	unsigned int entry = (unsigned int)smp_bootstrap;
 +	unsigned int *p;
 +	p = (unsigned int *)__get_free_pages(GFP_KERNEL, 0);
++	if (!p)
++		return -ENOMEM;
 +	spp = (unsigned long *)&smp->context_sp;
 +	gpp = (unsigned long *)&smp->context_gp;
 +	smp->entry_base = (unsigned int)p;
@@ -3683,6 +3684,7 @@ index 0000000000000000000000000000000000000000..5cb424bb0dd3f6cd00f2a6dabf358ee6
 +	dump_code((const unsigned int *)smp->entry_base, 24);
 +	//the code in ddr should be sure.
 +	dma_cache_wback_inv(smp->entry_base, 128);
++	return 0;
 +}
 +
 +/*
@@ -3692,6 +3694,9 @@ index 0000000000000000000000000000000000000000..5cb424bb0dd3f6cd00f2a6dabf358ee6
 +static int xburst2_boot_secondary(int cpu, struct task_struct *idle)
 +{
 +	unsigned int reset;//,mb_msk;
++	if (!smp_core.entry_base)
++		return -ENODEV;
++
 +	//TODO: clk enable.
 +	/* set soft reset. */
 +	pr_info("[SMP] Booting CPU%d ...\n", cpu);
@@ -3753,7 +3758,7 @@ index 0000000000000000000000000000000000000000..5cb424bb0dd3f6cd00f2a6dabf358ee6
 +//prepare initial code for every core.
 +static void __init xburst2_prepare_cpus(unsigned int max_cpus)
 +{
-+	int ret;
++	int cpu, ret;
 +	pr_info("[SMP] Prepare %d cores., cpu: %d\n", max_cpus, smp_processor_id());//qiao
 +
 +	if (max_cpus <= 1) {
@@ -3762,21 +3767,47 @@ index 0000000000000000000000000000000000000000..5cb424bb0dd3f6cd00f2a6dabf358ee6
 +
 +	smp_core.percpu_mailbox = alloc_percpu(struct xburst2_mailbox *);
 +	if (!smp_core.percpu_mailbox) {
-+		pr_err("ERROR:alloc mailbox percpu fail!\n");
++		ret = -ENOMEM;
++		goto err;
 +	}
++
++	for_each_possible_cpu(cpu) {
++		smp_core.mailbox[cpu].iobase = ioremap(CCU_IO_BASE + cpu * 4 + 0x1000, 4);
++		if (!smp_core.mailbox[cpu].iobase) {
++			ret = -ENOMEM;
++			goto err_unmap;
++		}
++	}
++
++	ret = build_bounce_code(&smp_core);
++	if (ret)
++		goto err_unmap;
 +
 +	ret = request_percpu_irq(CORE_MAILBOX_IRQ, xburst2_mbox_interrupt, "jz-mailbox",
 +	                         smp_core.percpu_mailbox);
-+	if (ret) {
-+		pr_err("ERROR: cpu%d request ost error\n", smp_processor_id());
-+	}
++	if (ret)
++		goto err_free_bounce;
++
 +	percpu_mailbox_init(0);
 +	set_ccu_mimr(1 << 0);
-+	/* prepare slave cpus entry code */
-+	build_bounce_code(&smp_core);
 +	/* set reset entry point */
 +	set_ccu_rer(smp_core.entry_base);//qiao
 +	pr_debug("smp_bounce.base: %08lx\n", smp_core.entry_base);
++	return;
++
++err_free_bounce:
++	free_page(smp_core.entry_base);
++	smp_core.entry_base = 0;
++err_unmap:
++	for_each_possible_cpu(cpu) {
++		if (smp_core.mailbox[cpu].iobase)
++			iounmap(smp_core.mailbox[cpu].iobase);
++		smp_core.mailbox[cpu].iobase = NULL;
++	}
++	free_percpu(smp_core.percpu_mailbox);
++	smp_core.percpu_mailbox = NULL;
++err:
++	pr_err("Failed to prepare XBurst2 secondary CPUs: %d\n", ret);
 +}
 +
 +static void xburst2_send_ipi_single(int cpu, unsigned int action)
