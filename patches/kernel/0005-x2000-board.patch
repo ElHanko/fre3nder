@@ -668,10 +668,10 @@ index 67d289dd6588ac3117bc9e26a3f42957346e44e7..8894f9b517a1eeb03c9cc48daa2cf07d
  	dma->dma_device.copy_align = DMAENGINE_ALIGN_4_BYTES;
  	dma->dma_device.src_addr_widths = BIT(DMA_SLAVE_BUSWIDTH_1_BYTE) | BIT(DMA_SLAVE_BUSWIDTH_2_BYTES)
 diff --git a/module_drivers/drivers/i2c/busses/i2c-ingenic.c b/module_drivers/drivers/i2c/busses/i2c-ingenic.c
-index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698ed3a52f4 100644
+index 567b9e48140cecfaeaab011c8730b2473b383353..e6ec9312ae0f24734ca0369ff93a486264f5a198 100644
 --- a/module_drivers/drivers/i2c/busses/i2c-ingenic.c
 +++ b/module_drivers/drivers/i2c/busses/i2c-ingenic.c
-@@ -142,17 +142,6 @@
+@@ -142,18 +142,12 @@
  #define DEBUG_WARN      1
  
  //#define I2C_DEBUG
@@ -687,9 +687,15 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698
 -};
 -
  /* I2C Transmit Abort Status Register (I2C_TXABRT) */
++#define I2C_ABRT_ADDR_NACK	(BIT(0) | BIT(1) | BIT(2) | BIT(4))
++#define I2C_ABRT_DATA_NACK	BIT(3)
++#define I2C_ABRT_GCALL_READ	BIT(5)
++#define I2C_ABRT_ARB_LOST	BIT(12)
++
  static const char *abrt_src[] = {
  	"I2C_TXABRT_ABRT_7B_ADDR_NOACK",
-@@ -189,8 +178,8 @@ struct i2c_ingenic {
+ 	"I2C_TXABRT_ABRT_10ADDR1_NOACK",
+@@ -189,8 +183,8 @@ struct i2c_ingenic {
  	struct clk *clk;
  	struct i2c_adapter adap;
  
@@ -700,7 +706,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698
  	unsigned char *rbuf;
  	unsigned char *wbuf;
  	unsigned int rd_len;
-@@ -368,23 +357,13 @@ static inline unsigned int i2c_send_rcmd(struct i2c_ingenic *i2c)
+@@ -368,23 +362,13 @@ static inline unsigned int i2c_send_rcmd(struct i2c_ingenic *i2c)
  		         __func__, count, i2c->rd_len);
  #endif
  
@@ -730,7 +736,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698
  	}
  
  #ifdef CONFIG_I2C_DEBUG_INFO
-@@ -397,6 +376,21 @@ static inline unsigned int i2c_send_rcmd(struct i2c_ingenic *i2c)
+@@ -397,6 +381,21 @@ static inline unsigned int i2c_send_rcmd(struct i2c_ingenic *i2c)
  	return 0;
  }
  
@@ -752,7 +758,21 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698
  #ifdef CONFIG_I2C_DEBUG_INFO
  static ssize_t enable_debug(struct device *dev, struct device_attribute *attr,
                              const char *buf, size_t size)
-@@ -487,7 +481,7 @@ static irqreturn_t i2c_ingenic_irq(int irqno, void *dev_id)
+@@ -458,12 +457,8 @@ static irqreturn_t i2c_ingenic_irq(int irqno, void *dev_id)
+ 	}
+ #endif
+ 
+-	if ((intst & I2C_INTST_TXABT) && (intmsk & I2C_INTM_MTXABT)) {
+-		dev_err(&(i2c->adap.dev),
+-		        "%s %d, I2C transfer error, ABORT interrupt\n",
+-		        __func__, __LINE__);
++	if ((intst & I2C_INTST_TXABT) && (intmsk & I2C_INTM_MTXABT))
+ 		goto END_TRSF_IRQ_HND;
+-	}
+ 	if (intst & intmsk & (I2C_INTST_RXOF | I2C_INTST_TXOF)) {
+ 		i2c->transfer_error = -EIO;
+ 		goto END_TRSF_IRQ_HND;
+@@ -487,7 +482,7 @@ static irqreturn_t i2c_ingenic_irq(int irqno, void *dev_id)
  
  	if ((intmsk & I2C_INTM_MTXEMP) && (intst & I2C_INTST_TXEMP)) {
  		if (!i2c->len) {
@@ -761,7 +781,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698
  				goto END_TRSF_IRQ_HND;
  			} else {
  				tmp = i2c_readl(i2c, I2C_INTM);
-@@ -495,22 +489,7 @@ static irqreturn_t i2c_ingenic_irq(int irqno, void *dev_id)
+@@ -495,22 +490,7 @@ static irqreturn_t i2c_ingenic_irq(int irqno, void *dev_id)
  				i2c_writel(i2c, I2C_INTM, tmp);
  			}
  		} else {
@@ -785,17 +805,52 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698
  		}
  	}
  
-@@ -590,8 +569,7 @@ static void txabrt(struct i2c_ingenic *i2c, int src)
- 	}
+@@ -578,22 +558,34 @@ END_TRSF_IRQ_HND:
+ 	return IRQ_HANDLED;
+ }
+ 
+-static void txabrt(struct i2c_ingenic *i2c, int src)
++static int i2c_ingenic_check_abort(struct i2c_ingenic *i2c)
+ {
++	u16 src;
+ 	int i;
+ 
+-	dev_err(&(i2c->adap.dev), "--I2C txabrt:\n");
+-	for (i = 0; i < 16; i++) {
+-		if (src & (0x1 << i))
+-			dev_info(&(i2c->adap.dev), "--I2C TXABRT[%d]=%s\n", i,
+-			         abrt_src[i]);
+-	}
++	if (!(i2c_readl(i2c, I2C_RAW_INTR_STAT) & I2C_INTST_TXABT))
++		return 0;
++
++	src = i2c_readl(i2c, I2C_TXABRT);
++	i2c_readl(i2c, I2C_CTXABRT);
++	for (i = 0; i < ARRAY_SIZE(abrt_src); i++)
++		if (src & BIT(i))
++			dev_dbg(i2c->dev, "TXABRT[%d]: %s\n", i, abrt_src[i]);
++
++	/* Only an unambiguous loss of arbitration permits a core retry. */
++	if (src == I2C_ABRT_ARB_LOST)
++		return -EAGAIN;
++	if (src & I2C_ABRT_GCALL_READ)
++		return -EINVAL;
++	if (src & I2C_ABRT_DATA_NACK)
++		return -EREMOTEIO;
++	if (src & I2C_ABRT_ADDR_NACK)
++		return -ENXIO;
++	return -EIO;
  }
  
 -static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len,
 -                            enum msg_end_type end_type)
 +static int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len)
  {
- 	int ret = 0;
+-	int ret = 0;
  	long timeout;
-@@ -612,7 +590,6 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
+ 	unsigned short tmp;
+ 	unsigned int wait_complete_timeout_ms;
+@@ -612,11 +604,9 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
  	i2c->rd_len = len;
  	i2c->len = len;
  	i2c->rbuf = buf;
@@ -803,7 +858,11 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698
  
  	i2c_readl(i2c, I2C_CSTP);   /* clear STP bit */
  	i2c_readl(i2c, I2C_CTXOF);  /* clear TXOF bit */
-@@ -631,7 +608,7 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
+-	i2c_readl(i2c, I2C_CTXABRT);    /* clear TXABRT bit */
+ 
+ 	if (len <= I2C_FIFO_LEN) {
+ 		i2c_writel(i2c, I2C_RXTL, len - 1);
+@@ -631,7 +621,7 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
  		return -EIO;
  
  	tmp = I2C_INTM_MRXFL | I2C_INTM_MRXOF | I2C_INTM_MTXABT;
@@ -812,20 +871,51 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698
  		tmp |= I2C_INTM_MISTP;
  	}
  	i2c_writel(i2c, I2C_INTM, tmp);
-@@ -671,8 +648,7 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
- 	return ret;
+@@ -647,35 +637,18 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
+ 	if (i2c->transfer_error)
+ 		return i2c->transfer_error;
+ 
+-	tmp = i2c_readl(i2c, I2C_TXABRT);
+-	if (tmp) {
+-		txabrt(i2c, tmp);
+-		if (tmp > 0x1 && tmp < 0x10) {
+-			ret = -ENXIO;
+-		} else {
+-			ret = -EIO;
+-		}
+-		// ABRT_GCALL_READ
+-		if (tmp & (1 << 5)) {
+-			ret = -EAGAIN;
+-		}
+-		i2c_readl(i2c, I2C_CTXABRT);
+-	}
+-
+ #ifdef CONFIG_I2C_DEBUG_INFO
+ 	if (i2c->debug > DEBUG_WARN)
+ 		dev_info(&(i2c->adap.dev),
+ 		         "%s, Reading msg over\n", __func__);
+ #endif
+ 
+-	return ret;
++	return i2c_ingenic_check_abort(i2c);
  }
  
 -static inline int xfer_write(struct i2c_ingenic *i2c, unsigned char *buf, int len,
 -                             enum msg_end_type end_type)
 +static int xfer_write(struct i2c_ingenic *i2c, unsigned char *buf, int len)
  {
- 	int ret = 0;
- 	long timeout = TIMEOUT;
-@@ -697,25 +673,10 @@ static inline int xfer_write(struct i2c_ingenic *i2c, unsigned char *buf, int le
- 	i2c_readl(i2c, I2C_CTXOF);  /* clear TXOF bit */
- 	i2c_readl(i2c, I2C_CTXABRT);    /* clear TXABRT bit */
+-	int ret = 0;
+-	long timeout = TIMEOUT;
++	long timeout;
+ 	unsigned short reg_tmp;
+ 	unsigned int wait_complete_timeout_ms;
  
+@@ -695,27 +668,11 @@ static inline int xfer_write(struct i2c_ingenic *i2c, unsigned char *buf, int le
+ 
+ 	i2c_readl(i2c, I2C_CSTP);   /* clear STP bit */
+ 	i2c_readl(i2c, I2C_CTXOF);  /* clear TXOF bit */
+-	i2c_readl(i2c, I2C_CTXABRT);    /* clear TXABRT bit */
+-
 -	i2c->w_end_type = end_type;
 -	while ((i2c_readl(i2c, I2C_STA) & I2C_STA_TFNF) && (i2c->len > 0)) {
 -		reg_tmp = *i2c->wbuf++;
@@ -835,7 +925,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698
 -			}
 -		}
 -		i2c_writel(i2c, I2C_DC, reg_tmp);
--
+ 
 -		i2c->len -= 1;
 -	}
 -
@@ -850,7 +940,36 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698
  		reg_tmp |= I2C_INTM_MISTP;
  	}
  
-@@ -793,6 +754,9 @@ static int i2c_ingenic_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int c
+@@ -733,27 +690,12 @@ static inline int xfer_write(struct i2c_ingenic *i2c, unsigned char *buf, int le
+ 	if (i2c->transfer_error)
+ 		return i2c->transfer_error;
+ 
+-	reg_tmp = i2c_readl(i2c, I2C_TXABRT);
+-	if (reg_tmp) {
+-		txabrt(i2c, reg_tmp);
+-		if (reg_tmp > 0x1 && reg_tmp < 0x10) {
+-			ret = -ENXIO;
+-		} else {
+-			ret = -EIO;
+-		}
+-		//after I2C_TXABRT_ABRT_XDATA_NOACK error,this required core to resend
+-		if (reg_tmp & 8) {
+-			ret = -EAGAIN;
+-		}
+-		i2c_readl(i2c, I2C_CTXABRT);
+-	}
+-
+ #ifdef CONFIG_I2C_DEBUG_INFO
+ 	if (i2c->debug > DEBUG_WARN)
+ 		dev_info(&(i2c->adap.dev),
+ 		         "%s, Write msg over\n", __func__);
+ #endif
+-	return ret;
++	return i2c_ingenic_check_abort(i2c);
+ }
+ 
+ static int i2c_disable_clk(struct i2c_ingenic *i2c)
+@@ -793,6 +735,9 @@ static int i2c_ingenic_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int c
  		if ((msg[i].flags & I2C_M_NOSTART) &&
  		    (i == 0 || ((msg[i - 1].flags ^ msg[i].flags) & I2C_M_RD)))
  			return -EOPNOTSUPP;
@@ -860,7 +979,12 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698
  	}
  
  #ifdef CONFIG_I2C_DEBUG_INFO
-@@ -817,14 +781,12 @@ static int i2c_ingenic_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int c
+@@ -814,17 +759,17 @@ static int i2c_ingenic_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int c
+ 			goto err_clock;
+ 	}
+ 
++	/* Preserve a late abort from any message until it has been decoded. */
++	i2c_readl(i2c, I2C_CTXABRT);
  	i2c_writel(i2c, I2C_TAR, msg->addr);
  
  	for (i = 0; i < count; i++, msg++) {
@@ -881,7 +1005,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698
  
  		i2c->transfer_error = 0;
  		reinit_completion(&i2c->complete);
-@@ -835,9 +797,9 @@ static int i2c_ingenic_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int c
+@@ -835,9 +780,9 @@ static int i2c_ingenic_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int c
  			         "%s, Now transfer msg: %d\n", __func__, i);
  #endif
  		if (msg->flags & I2C_M_RD) {
@@ -893,7 +1017,7 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698
  		}
  		if (ret < 0) {
  			reset_ret = i2c_ingenic_reset(i2c);
-@@ -1121,14 +1083,13 @@ err_clock:
+@@ -1121,14 +1066,13 @@ err_clock:
  	return ret;
  }
  
