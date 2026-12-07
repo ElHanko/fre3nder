@@ -29348,7 +29348,7 @@ index fe8c87a2f8b548f8b15c36d1d29adabe35c99d03..6aef9f4b3d0a83ba2d0b7b3604c3948a
  
  /* Host Mode Registers */
 diff --git a/drivers/usb/dwc2/params.c b/drivers/usb/dwc2/params.c
-index 091bfcfef753019f42f3d445455e4e1bab12e9ad..b89a6efec740dcc025fa926418a740dd7ee2688f 100644
+index 091bfcfef753019f42f3d445455e4e1bab12e9ad..dbe7ac34e7250f7b4ccf8e8749f62ce97cde4c3e 100644
 --- a/drivers/usb/dwc2/params.c
 +++ b/drivers/usb/dwc2/params.c
 @@ -25,68 +25,12 @@ static void dwc2_set_bcm_params(struct dwc2_hsotg *hsotg)
@@ -29467,7 +29467,7 @@ index 091bfcfef753019f42f3d445455e4e1bab12e9ad..b89a6efec740dcc025fa926418a740dd
  	{ /* end: all zeroes */ }
  };
  MODULE_DEVICE_TABLE(pci, dwc2_pci_ids);
-@@ -604,6 +546,21 @@ static void dwc2_get_device_properties(struct dwc2_hsotg *hsotg)
+@@ -604,6 +546,22 @@ static void dwc2_get_device_properties(struct dwc2_hsotg *hsotg)
  	}
  
  	p->oc_disable = of_property_read_bool(hsotg->dev->of_node, "disable-over-current");
@@ -29479,7 +29479,8 @@ index 091bfcfef753019f42f3d445455e4e1bab12e9ad..b89a6efec740dcc025fa926418a740dd
 +		p->external_id_pin_ctl = true;
 +
 +	/* parsing from the phy used by hsotg */
-+	if (of_find_property(hsotg->uphy->dev->of_node, "external-vbus-detect", NULL))
++	if (hsotg->uphy && hsotg->uphy->dev &&
++	    of_property_read_bool(hsotg->uphy->dev->of_node, "external-vbus-detect"))
 +		p->external_vbus_detect = true;
 +
 +	if (of_find_property(hsotg->dev->of_node, "device-using-dma", NULL)) {
