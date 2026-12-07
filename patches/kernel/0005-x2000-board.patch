@@ -285,7 +285,7 @@ index 1b73f11f9cfbf3552d11fb9b451e3846da974b66..76fe086e4de1e0b2e04a17175f7190c8
  
  	reg_cache->reg_base = reg_base;
 diff --git a/module_drivers/drivers/clocksource/ingenic_core_ost.c b/module_drivers/drivers/clocksource/ingenic_core_ost.c
-index acce90baab38149fe54c522f9d53c74b4edb2760..9bcf112a4f8288030fd5f1fcb340d5d5e0cccb9c 100644
+index 91cf5e3cd4d261e56fd556be6acad426802094de..e119484d5e04f7972999274876a2dd5797af7986 100644
 --- a/module_drivers/drivers/clocksource/ingenic_core_ost.c
 +++ b/module_drivers/drivers/clocksource/ingenic_core_ost.c
 @@ -27,6 +27,7 @@
@@ -296,24 +296,24 @@ index acce90baab38149fe54c522f9d53c74b4edb2760..9bcf112a4f8288030fd5f1fcb340d5d5
  #include <linux/interrupt.h>
  #include <linux/err.h>
  #include <linux/time.h>
-@@ -481,8 +482,6 @@ static int __init ingenic_ost_init(struct device_node *np)
- 	void __iomem *g_iobase = NULL;
+@@ -464,8 +465,6 @@ static int __init ingenic_ost_init(struct device_node *np)
  	void __iomem *core_iobase = NULL;
- 	int irq = -1;
+ 	int irq, ret;
+ 	struct resource res;
 -	struct property *prop;
 -	const unsigned int *vp;
  	unsigned int pv;
  	int index = 0;
- 
-@@ -503,7 +502,7 @@ static int __init ingenic_ost_init(struct device_node *np)
- 		return -EINVAL;
+ 	bool boot_cpu_mapped = false;
+@@ -488,7 +487,7 @@ static int __init ingenic_ost_init(struct device_node *np)
+ 		goto err_unmap_core;
  	}
  
 -	of_property_for_each_u32(np, "cpu-ost-map", prop, vp, pv) {
 +	of_property_for_each_u32(np, "cpu-ost-map", pv) {
  		if (index % 2) {
  			cpu_ost_map[index / 2].dev_base = (unsigned int)core_iobase + pv;
- 		} else {
+ 			if (cpu_ost_map[index / 2].cpu_num == 0)
 diff --git a/module_drivers/drivers/dma/ingenic/ingenic_dma.c b/module_drivers/drivers/dma/ingenic/ingenic_dma.c
 index 67d289dd6588ac3117bc9e26a3f42957346e44e7..3fcca9e87c38f53ac4d706a9e607facb0162df4e 100644
 --- a/module_drivers/drivers/dma/ingenic/ingenic_dma.c

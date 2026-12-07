@@ -33962,10 +33962,10 @@ index 0000000000000000000000000000000000000000..c1f1b7820d8e9ea0eef691bc9001a891
 +obj-$(CONFIG_CLKSRC_INGENIC_CORE_OST)           += ingenic_core_ost.o
 diff --git a/module_drivers/drivers/clocksource/ingenic_core_ost.c b/module_drivers/drivers/clocksource/ingenic_core_ost.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..18129337ed1701facfb9a4ae926403fd792b49be
+index 0000000000000000000000000000000000000000..91cf5e3cd4d261e56fd556be6acad426802094de
 --- /dev/null
 +++ b/module_drivers/drivers/clocksource/ingenic_core_ost.c
-@@ -0,0 +1,535 @@
+@@ -0,0 +1,575 @@
 +/*
 + * Setting up the xburst2 system ost, including:
 + *      ---->   core system ost;
@@ -34168,10 +34168,6 @@ index 0000000000000000000000000000000000000000..18129337ed1701facfb9a4ae926403fd
 +	tmr->cs.mult = clocksource_hz2mult(core_ost->rate, tmr->cs.shift);
 +	iobase = tmr->iobase;
 +
-+	if (tmr->clk_gate) {
-+		clk_prepare_enable(tmr->clk_gate);
-+	}
-+
 +	hz = core_ost->rate;
 +
 +	raw_spin_lock_init(&clocksource_lock);
@@ -34327,6 +34323,9 @@ index 0000000000000000000000000000000000000000..18129337ed1701facfb9a4ae926403fd
 +	unsigned int base = 0;
 +	struct core_timerevent *timerevent = NULL;
 +	struct clock_event_device *cd = NULL;
++	if (!core_ost->percpu_timerevent)
++		return;
++
 +	pr_info("percpu cpu_num:%d timerevent init\n", cpu_num);
 +	for (i = 0; i < NR_CPUS; i++) {
 +		if (cpu_ost_map[i].cpu_num == cpu_num) {
@@ -34385,7 +34384,14 @@ index 0000000000000000000000000000000000000000..18129337ed1701facfb9a4ae926403fd
 +
 +static void percpu_timerevent_deinit(struct core_ost_chip *core_ost)
 +{
-+	struct core_timerevent *timerevent = *this_cpu_ptr(core_ost->percpu_timerevent);
++	struct core_timerevent *timerevent;
++
++	if (!core_ost->percpu_timerevent)
++		return;
++	timerevent = *this_cpu_ptr(core_ost->percpu_timerevent);
++	if (!timerevent)
++		return;
++
 +	disable_percpu_irq(core_ost->irq);
 +	ost_writel(0, timerevent->iobase + OSTER); //disable ost
 +	ost_writel(1, timerevent->iobase + OSTMR);
@@ -34396,27 +34402,24 @@ index 0000000000000000000000000000000000000000..18129337ed1701facfb9a4ae926403fd
 +}
 +EXPORT_SYMBOL_GPL(ingenic_percpu_timerevent_deinit);
 +
-+static void __init core_ost_setup(struct core_ost_chip *core_ost, unsigned long ext_rate)
++static int __init core_ost_setup(struct core_ost_chip *core_ost, unsigned long ext_rate)
 +{
 +	int ret;
-+
-+	if (core_ost->core_gate) {
-+		clk_prepare_enable(core_ost->core_gate);
-+	}
 +
 +	core_ost->rate = (ext_rate / CLK_DIV);   /* TODO: should be clk_get_rate(extclk) / CLK_DIV in real chip */
 +
 +	core_ost->percpu_timerevent = alloc_percpu(struct core_timerevent *);
-+	if (!core_ost->percpu_timerevent) {
-+		pr_err("ost percpu alloc fail!\n");
-+		return;
-+	}
++	if (!core_ost->percpu_timerevent)
++		return -ENOMEM;
++
 +	ret = request_percpu_irq(core_ost->irq, core_timerevent_interrupt, "core_timerevent", core_ost->percpu_timerevent);
-+	if (ret < 0) {
-+		pr_err("dddd timer request ost error %d \n", ret);
++	if (ret) {
++		free_percpu(core_ost->percpu_timerevent);
++		core_ost->percpu_timerevent = NULL;
++		return ret;
 +	}
 +	memset(timerevent_buf, 0, sizeof(timerevent_buf));
-+
++	return 0;
 +}
 +
 +static int __init ingenic_ost_init(struct device_node *np)
@@ -34427,11 +34430,13 @@ index 0000000000000000000000000000000000000000..18129337ed1701facfb9a4ae926403fd
 +	unsigned long ext_rate;
 +	void __iomem *g_iobase = NULL;
 +	void __iomem *core_iobase = NULL;
-+	int irq = -1;
++	int irq, ret;
++	struct resource res;
 +	struct property *prop;
 +	const unsigned int *vp;
 +	unsigned int pv;
 +	int index = 0;
++	bool boot_cpu_mapped = false;
 +
 +	g_iobase = of_io_request_and_map(np, 0, "ost");
 +	if (IS_ERR(g_iobase)) {
@@ -34440,24 +34445,22 @@ index 0000000000000000000000000000000000000000..18129337ed1701facfb9a4ae926403fd
 +	}
 +	core_iobase = of_io_request_and_map(np, 1, "core-ost");
 +	if (IS_ERR(core_iobase)) {
-+		struct resource res;
-+
 +		pr_err("Failed to map core clockevent iobase!\n");
-+		iounmap(g_iobase);
-+		if (!of_address_to_resource(np, 0, &res))
-+			release_mem_region(res.start, resource_size(&res));
-+		return PTR_ERR(core_iobase);
++		ret = PTR_ERR(core_iobase);
++		goto err_unmap_global;
 +	}
 +
 +	irq = of_irq_get_byname(np, "sys_ost");
-+	if (irq < 0) {
-+		pr_err("ftm: unable to get IRQ from DT, %d\n", irq);
-+		return -EINVAL;
++	if (irq <= 0) {
++		ret = irq ?: -EINVAL;
++		goto err_unmap_core;
 +	}
 +
 +	of_property_for_each_u32(np, "cpu-ost-map", prop, vp, pv) {
 +		if (index % 2) {
 +			cpu_ost_map[index / 2].dev_base = (unsigned int)core_iobase + pv;
++			if (cpu_ost_map[index / 2].cpu_num == 0)
++				boot_cpu_mapped = true;
 +		} else {
 +			if (index / 2 >= ARRAY_SIZE(cpu_ost_map)) {
 +				printk("parse cpu-ost-iomap, ost number define in dt is too large!\n");
@@ -34466,6 +34469,10 @@ index 0000000000000000000000000000000000000000..18129337ed1701facfb9a4ae926403fd
 +			cpu_ost_map[index / 2].cpu_num = pv;
 +		}
 +		index ++;
++	}
++	if (!boot_cpu_mapped) {
++		ret = -EINVAL;
++		goto err_unmap_core;
 +	}
 +
 +	ext_clk = clk_get(NULL, "ext");
@@ -34477,8 +34484,11 @@ index 0000000000000000000000000000000000000000..18129337ed1701facfb9a4ae926403fd
 +		clk_put(ext_clk);
 +	}
 +
-+	tmr->iobase = g_iobase;
-+	core_ost->iobase = core_iobase;
++	if (!ext_rate) {
++		ret = -EINVAL;
++		goto err_unmap_core;
++	}
++
 +	core_ost->irq = irq;
 +
 +	tmr->clk_gate = clk_get(NULL, "gate_ost");
@@ -34493,11 +34503,41 @@ index 0000000000000000000000000000000000000000..18129337ed1701facfb9a4ae926403fd
 +		core_ost->core_gate = NULL;
 +	}
 +
-+	core_ost_setup(core_ost, ext_rate);
++	ret = clk_prepare_enable(tmr->clk_gate);
++	if (ret)
++		goto err_put_clocks;
++	ret = clk_prepare_enable(core_ost->core_gate);
++	if (ret)
++		goto err_disable_global;
++	ret = core_ost_setup(core_ost, ext_rate);
++	if (ret)
++		goto err_disable_core;
++
++	tmr->iobase = g_iobase;
++	core_ost->iobase = core_iobase;
 +	percpu_timerevent_init(core_ost, 0);
 +	core_clocksource_init(core_ost, tmr);
 +
 +	return 0;
++
++err_disable_core:
++	clk_disable_unprepare(core_ost->core_gate);
++err_disable_global:
++	clk_disable_unprepare(tmr->clk_gate);
++err_put_clocks:
++	clk_put(core_ost->core_gate);
++	clk_put(tmr->clk_gate);
++	core_ost->core_gate = NULL;
++	tmr->clk_gate = NULL;
++err_unmap_core:
++	iounmap(core_iobase);
++	if (!of_address_to_resource(np, 1, &res))
++		release_mem_region(res.start, resource_size(&res));
++err_unmap_global:
++	iounmap(g_iobase);
++	if (!of_address_to_resource(np, 0, &res))
++		release_mem_region(res.start, resource_size(&res));
++	return ret;
 +}
 +
 +TIMER_OF_DECLARE(ingenic_ost_init, "ingenic,core-ost", ingenic_ost_init);
