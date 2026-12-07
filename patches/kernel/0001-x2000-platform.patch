@@ -3118,10 +3118,10 @@ index 0000000000000000000000000000000000000000..8c304419c5df05ab72b29c896f0ce791
 +#endif /* _ASM_MXU_V3_H */
 diff --git a/arch/mips/xburst2/core/prom.c b/arch/mips/xburst2/core/prom.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..0a578231069926be2ac871ee3fa7c5ece15e04cd
+index 0000000000000000000000000000000000000000..c0a597ec0f9d264445d532273dbd8514d20ecef3
 --- /dev/null
 +++ b/arch/mips/xburst2/core/prom.c
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,82 @@
 +/*
 + *  Copyright (C) 2010, Lars-Peter Clausen <lars@metafoo.de>
 + *  JZ4740 SoC prom code
@@ -3154,18 +3154,19 @@ index 0000000000000000000000000000000000000000..0a578231069926be2ac871ee3fa7c5ec
 +	char *src;
 +
 +	for (i = 1; i < argc && count; ++i) {
++		if (i > 1) {
++			*dst++ = ' ';
++			--count;
++		}
++
 +		src = argv[i];
 +		while (*src && count) {
 +			*dst++ = *src++;
 +			--count;
 +		}
-+		*dst++ = ' ';
-+	}
-+	if (i > 1) {
-+		--dst;
 +	}
 +
-+	*dst = 0;
++	*dst = '\0';
 +}
 +extern struct plat_smp_ops xburst2_smp_ops;
 +static void *_fw_fdt_addr;
