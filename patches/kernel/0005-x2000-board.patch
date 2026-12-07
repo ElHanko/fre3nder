@@ -4699,7 +4699,7 @@ index c36b9809819b5e909b26dfbd4704bbb323238c48..950476dc91d66e071fd0497b46f54ad8
  
  static const struct of_device_id panel_of_match[] = {
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
-index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..16fabaef78202b6ac8564b619dfd8a1cbeeb778d 100644
+index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..10e2a81a3fb1751240a1fd1c2927e16e861960bc 100644
 --- a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
 @@ -76,7 +76,7 @@ struct platform_device *fbdev_pdev = NULL;
@@ -4992,6 +4992,49 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..16fabaef78202b6ac8564b619dfd8a1c
  }
  
  static void ingenicfb_shutdown(struct platform_device *pdev)
+@@ -1581,21 +1605,35 @@ static struct platform_driver ingenicfb_driver = {
+ 
+ static int __init ingenicfb_init(void)
+ {
++	int ret;
++
+ #ifdef CONFIG_TRUE_COLOR_LOGO
+-	/* copy logo_buf from .init.data section */
+-	int size;
+-	size = logo_info.width * logo_info.height * (logo_info.bpp / 8);
+-	printk(KERN_INFO "copy logo_buf from .init.data section, size=%d\n", size);
++	/* Copy the built-in logo before its init data is freed. */
++	int size = logo_info.width * logo_info.height * (logo_info.bpp / 8);
++
+ 	copyed_logo_buf = kmalloc(size, GFP_KERNEL);
+-	memcpy(copyed_logo_buf, &logo_buf_initdata[0], size);
++	if (copyed_logo_buf)
++		memcpy(copyed_logo_buf, logo_buf_initdata, size);
++	else
++		pr_warn("ingenic-fb: cannot copy built-in logo\n");
+ #endif
+-	platform_driver_register(&ingenicfb_driver);
+-	return 0;
++	ret = platform_driver_register(&ingenicfb_driver);
++#ifdef CONFIG_TRUE_COLOR_LOGO
++	if (ret) {
++		kfree(copyed_logo_buf);
++		copyed_logo_buf = NULL;
++	}
++#endif
++	return ret;
+ }
+ 
+ static void __exit ingenicfb_cleanup(void)
+ {
+ 	platform_driver_unregister(&ingenicfb_driver);
++#ifdef CONFIG_TRUE_COLOR_LOGO
++	kfree(copyed_logo_buf);
++	copyed_logo_buf = NULL;
++#endif
+ }
+ 
+ #ifdef CONFIG_EARLY_INIT_RUN
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/jz_mipi_dsi/jz_mipi_dsi.c b/module_drivers/drivers/video/fbdev/ingenic/jz_mipi_dsi/jz_mipi_dsi.c
 index bb3cc0aa30770c93b7e5e1a8f0228f507327da33..8a806e1aabdcf05cfacfcc0bd1d8bf8941bafadb 100644
 --- a/module_drivers/drivers/video/fbdev/ingenic/jz_mipi_dsi/jz_mipi_dsi.c
