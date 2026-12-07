@@ -18659,14 +18659,20 @@ index 0000000000000000000000000000000000000000..44f03a97a2ae2721ba6cf3984f61c8a1
 +	}
 +}
 diff --git a/block/partitions/efi.c b/block/partitions/efi.c
-index 9865d59093fac0b5efd1bc5b81ee6baa24695405..be65dd219c590a4e5b1705898aa2d7bbdee30ab1 100644
+index b31227a13db0bee70763176aeebba64669a6f355..a6af65ef425ef6dcd7cc927c730d87aa08e29255 100644
 --- a/block/partitions/efi.c
 +++ b/block/partitions/efi.c
-@@ -727,13 +727,23 @@ int efi_partition(struct parsed_partitions *state)
- 	for (i = 0; i < le32_to_cpu(gpt->num_partition_entries) && i < state->limit-1; i++) {
+@@ -716,6 +716,7 @@ int efi_partition(struct parsed_partitions *state)
+ 	gpt_entry *ptes = NULL;
+ 	u32 i;
+ 	unsigned ssz = queue_logical_block_size(state->disk->queue) / 512;
++	u64 disk_last_lba = last_lba(state->disk);
+ 
+ 	if (!find_valid_gpt(state, &gpt, &ptes) || !gpt || !ptes) {
+ 		kfree(gpt);
+@@ -729,12 +730,21 @@ int efi_partition(struct parsed_partitions *state)
  		struct partition_meta_info *info;
  		unsigned label_max;
-+		u64 disk_size = get_capacity(state->disk);
  		u64 start = le64_to_cpu(ptes[i].starting_lba);
 -		u64 size = le64_to_cpu(ptes[i].ending_lba) -
 -			   le64_to_cpu(ptes[i].starting_lba) + 1ULL;
@@ -18674,13 +18680,13 @@ index 9865d59093fac0b5efd1bc5b81ee6baa24695405..be65dd219c590a4e5b1705898aa2d7bb
 +		u64 size;
  
 -		if (!is_pte_valid(&ptes[i], last_lba(state->disk)))
-+		if (end == 0xFFFFFFFFFFFFFFFF || end > disk_size) {
-+			end = disk_size - 1ULL;
++		if (end > disk_last_lba) {
++			end = disk_last_lba;
 +			ptes[i].ending_lba = cpu_to_le64(end);
 +			pr_warn("Adjusted to use the entire disk size %llu", end);
 +		}
 +
-+		if (start > end || !is_pte_valid(&ptes[i], last_lba(state->disk)))
++		if (start > end || !is_pte_valid(&ptes[i], disk_last_lba))
  			continue;
  
 +		size = end - start + 1ULL;
