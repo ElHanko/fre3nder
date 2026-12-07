@@ -437,36 +437,384 @@ index c96d0acc69bf641334a9ebfdc2770b5abef49c6d..5feb74d6b6fe92814bedacaa058f26c1
  
  static struct platform_driver ingenic_adc_aux_driver = {
 diff --git a/module_drivers/drivers/mfd/ingenic_adc_v13.c b/module_drivers/drivers/mfd/ingenic_adc_v13.c
-index dc7e7776a76b556090bd3769995587607e7bdfcf..34d3043041ab7c69150bde472863e91652376265 100644
+index 9e67f514d825b194b4f1b5940c2a955f0306a534..86d02e5141599eb060f914868e8f3eda0abf3fd8 100644
 --- a/module_drivers/drivers/mfd/ingenic_adc_v13.c
 +++ b/module_drivers/drivers/mfd/ingenic_adc_v13.c
-@@ -314,7 +314,7 @@ static int setup_adc_irq(struct ingenic_adc *adc, struct device_node *np)
- 		return -EINVAL;
- 	}
+@@ -92,8 +92,6 @@ static inline void ingenic_adc_irq_set_masked(struct ingenic_adc *adc, int irq,
+ 	unsigned long flags;
+ 	uint8_t val;
  
--	adc->irq_domain = irq_domain_add_linear(np, adc->priv->aux_channels, &ingenic_adc_irq_domain_ops, (void *)adc);
-+	adc->irq_domain = irq_domain_create_linear(of_fwnode_handle(np), adc->priv->aux_channels, &ingenic_adc_irq_domain_ops, (void *)adc);
- 	if (!adc->irq_domain) {
+-	irq -= adc->irq_base;
+-
+ 	spin_lock_irqsave(&adc->lock, flags);
+ 
+ 	val = readb(adc->base + INGENIC_REG_ADC_CTRL);
+@@ -110,19 +108,19 @@ static inline void ingenic_adc_irq_set_masked(struct ingenic_adc *adc, int irq,
+ static void ingenic_adc_irq_mask(struct irq_data *data)
+ {
+ 	struct ingenic_adc *adc = irq_data_get_irq_chip_data(data);
+-	ingenic_adc_irq_set_masked(adc, data->irq, true);
++	ingenic_adc_irq_set_masked(adc, irqd_to_hwirq(data), true);
+ }
+ 
+ static void ingenic_adc_irq_unmask(struct irq_data *data)
+ {
+ 	struct ingenic_adc *adc = irq_data_get_irq_chip_data(data);
+-	ingenic_adc_irq_set_masked(adc, data->irq, false);
++	ingenic_adc_irq_set_masked(adc, irqd_to_hwirq(data), false);
+ }
+ 
+ static void ingenic_adc_irq_ack(struct irq_data *data)
+ {
+ 	struct ingenic_adc *adc = irq_data_get_irq_chip_data(data);
+-	unsigned int irq = data->irq - adc->irq_base;
++	unsigned int irq = irqd_to_hwirq(data);
+ 	writeb(BIT(irq), adc->base + INGENIC_REG_ADC_STATUS);
+ }
+ 
+@@ -134,19 +132,23 @@ static struct irq_chip ingenic_adc_irq_chip = {
+ 	.irq_ack = ingenic_adc_irq_ack,
+ };
+ 
+-static void ingenic_adc_irq_demux(struct irq_desc *desc)
++static irqreturn_t ingenic_adc_irq_demux(int irq, void *data)
+ {
+-	struct ingenic_adc *adc = irq_desc_get_handler_data(desc);
++	struct ingenic_adc *adc = data;
+ 	uint8_t status;
+ 	unsigned int i;
+ 
+ 	status = readb(adc->base + INGENIC_REG_ADC_STATUS);
++	status &= ~readb(adc->base + INGENIC_REG_ADC_CTRL);
++	if (!status)
++		return IRQ_NONE;
+ 
+ 	for (i = 0; i < adc->priv->aux_channels; i++) {
+ 		if (status & BIT(i)) {
+-			generic_handle_irq(irq_find_mapping(adc->irq_domain, i));
++			generic_handle_domain_irq(adc->irq_domain, i);
+ 		}
+ 	}
++	return IRQ_HANDLED;
+ }
+ 
+ static inline void ingenic_adc_enable(struct ingenic_adc *adc)
+@@ -250,19 +252,19 @@ static void ingenic_adc_clk_div(struct ingenic_adc *adc, const unsigned char clk
+ 	writel(val, adc->base + INGENIC_REG_ADC_CLKDIV);
+ }
+ 
+-static int ingenic_alloc_aux_resources(struct ingenic_adc *adc)
++static int ingenic_alloc_aux_resources(struct device *dev, struct ingenic_adc *adc)
+ {
+ 	struct resource *r = NULL;
+ 	unsigned int i = 0;
+ 
+-	adc->aux_res_ptr = kzalloc(sizeof(struct resource) * adc->priv->aux_channels * 2, GFP_KERNEL);
++	adc->aux_res_ptr = devm_kcalloc(dev, adc->priv->aux_channels * 2, sizeof(*r), GFP_KERNEL);
+ 	if (!adc->aux_res_ptr) {
  		return -ENOMEM;
  	}
-@@ -460,7 +460,7 @@ static int ingenic_adc_probe(struct platform_device *pdev)
- 	return ret;
+ 
+ 	for (i = 0; i < adc->priv->aux_channels; i++) {
+ 		r = &adc->aux_res_ptr[i * 2];
+-		r[0].start = i;
++		r[0].start = r[0].end = i;
+ 		r[0].flags = IORESOURCE_IRQ;
+ 		r[1].start = INGENIC_REG_ADC_AUX_BASE + 2 * i;
+ 		r[1].end   = INGENIC_REG_ADC_AUX_BASE + 2 * i + 1;
+@@ -271,11 +273,11 @@ static int ingenic_alloc_aux_resources(struct ingenic_adc *adc)
+ 	return 0;
  }
  
--static int ingenic_adc_remove(struct platform_device *pdev)
-+static void ingenic_adc_remove(struct platform_device *pdev)
+-static int ingenic_alloc_adc_cells(struct ingenic_adc *adc)
++static int ingenic_alloc_adc_cells(struct device *dev, struct ingenic_adc *adc)
  {
- 	struct ingenic_adc *adc = platform_get_drvdata(pdev);
+ 	unsigned int i;
  
-@@ -481,7 +481,7 @@ static int ingenic_adc_remove(struct platform_device *pdev)
- 	kfree(adc->adc_cells);
- 	kfree(adc);
+-	adc->adc_cells = kzalloc(sizeof(struct mfd_cell) * adc->priv->aux_channels, GFP_KERNEL);
++	adc->adc_cells = devm_kcalloc(dev, adc->priv->aux_channels, sizeof(*adc->adc_cells), GFP_KERNEL);
+ 	if (!adc->adc_cells) {
+ 		return -ENOMEM;
+ 	}
+@@ -292,9 +294,6 @@ static int ingenic_alloc_adc_cells(struct ingenic_adc *adc)
+ static int adc_irq_domain_map(struct irq_domain *d, unsigned int virq, irq_hw_number_t hw)
+ {
+ 	struct ingenic_adc *adc = d->host_data;
+-	if (hw == 0) {
+-		adc->irq_base = virq;
+-	}
+ 	irq_set_chip_data(virq, adc);
+ 	irq_set_chip_and_handler(virq, &ingenic_adc_irq_chip, handle_level_irq);
+ 	return 0;
+@@ -305,192 +304,120 @@ static const struct irq_domain_ops ingenic_adc_irq_domain_ops = {
+ 	.xlate = irq_domain_xlate_onetwocell,
+ };
+ 
+-static int setup_adc_irq(struct ingenic_adc *adc, struct device_node *np)
++static void ingenic_adc_remove_domain(void *data)
+ {
+-	int i, ret;
++	struct ingenic_adc *adc = data;
++	unsigned int i, virq;
+ 
+-	adc->irq = irq_of_parse_and_map(np, 0);
+-	if (!adc->irq) {
+-		return -EINVAL;
++	for (i = 0; i < adc->priv->aux_channels; i++) {
++		virq = irq_find_mapping(adc->irq_domain, i);
++		if (virq)
++			irq_dispose_mapping(virq);
+ 	}
++	irq_domain_remove(adc->irq_domain);
++}
+ 
+-	adc->irq_domain = irq_domain_add_linear(np, adc->priv->aux_channels, &ingenic_adc_irq_domain_ops, (void *)adc);
+-	if (!adc->irq_domain) {
++static int setup_adc_irq(struct device *dev, struct ingenic_adc *adc)
++{
++	int i, ret;
++
++	adc->irq_domain = irq_domain_create_linear(dev_fwnode(dev),
++				adc->priv->aux_channels, &ingenic_adc_irq_domain_ops, adc);
++	if (!adc->irq_domain)
+ 		return -ENOMEM;
+-	}
++
++	ret = devm_add_action_or_reset(dev, ingenic_adc_remove_domain, adc);
++	if (ret)
++		return ret;
+ 
+ 	for (i = 0; i < adc->priv->aux_channels; i++) {
+-		ret = irq_create_mapping(adc->irq_domain, i);
+-		if (ret < 0) {
+-			return -1;
+-		}
++		if (!irq_create_mapping(adc->irq_domain, i))
++			return -ENOMEM;
+ 	}
+-	irq_set_handler_data(adc->irq, adc);
+-	irq_set_chained_handler(adc->irq, ingenic_adc_irq_demux);
  
 -	return 0;
-+	return;
++	return devm_request_irq(dev, adc->irq, ingenic_adc_irq_demux,
++				IRQF_NO_THREAD, dev_name(dev), adc);
  }
  
- static const struct ingenic_adc_priv x1600_adc_priv[] = {
+ static int ingenic_adc_probe(struct platform_device *pdev)
+ {
+-	int ret;
++	struct device *dev = &pdev->dev;
+ 	struct ingenic_adc *adc;
+-	struct device_node *np;
+ 	struct resource *mem_base;
+ 	resource_size_t mmio_size;
+ 	const struct of_device_id *match;
+-	unsigned char clkdiv, clkdiv_us;
+-	unsigned short clkdiv_ms;
++	int ret;
+ 
+-	np = pdev->dev.of_node;
++	match = of_match_node(sadc_match, dev->of_node);
++	if (!match)
++		return -ENODEV;
+ 
+-	adc = kmalloc(sizeof(*adc), GFP_KERNEL);
+-	if (!adc) {
+-		dev_err(&pdev->dev, "Failed to allocate driver structre\n");
++	adc = devm_kzalloc(dev, sizeof(*adc), GFP_KERNEL);
++	if (!adc)
+ 		return -ENOMEM;
+-	}
+-
+-	match = of_match_node(sadc_match, pdev->dev.of_node);
+-	if (!match) {
+-		return -ENODEV;
+-	}
+ 
+ 	adc->priv = match->data;
+ 	adc->enable = ingenic_adc_cell_enable;
+ 	adc->disable = ingenic_adc_cell_disable;
++	spin_lock_init(&adc->lock);
++	atomic_set(&adc->clk_ref, 0);
+ 
+ 	adc->irq = platform_get_irq(pdev, 0);
+-	if (adc->irq < 0) {
+-		ret = adc->irq;
+-		dev_err(&pdev->dev, "Failed to get platform irq: %d\n", ret);
+-		goto err_free;
+-	}
++	if (adc->irq < 0)
++		return adc->irq;
+ 
+ 	mem_base = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+-	if (!mem_base) {
+-		ret = -ENOENT;
+-		dev_err(&pdev->dev, "Failed to get platform mmio resource");
+-		goto err_free;
+-	}
++	if (!mem_base)
++		return -ENOENT;
+ 
+ 	mmio_size = resource_size(mem_base);
+-	if (mmio_size < INGENIC_REG_ADC_RETM + sizeof(u32)) {
+-		ret = -EINVAL;
+-		dev_err(&pdev->dev, "SADC MMIO resource is too small\n");
+-		goto err_free_adc;
+-	}
++	if (mmio_size < INGENIC_REG_ADC_RETM + sizeof(u32))
++		return dev_err_probe(dev, -EINVAL, "SADC MMIO resource is too small\n");
+ 
+ 	/* MFD children claim the AUX data registers between these regions. */
+-	adc->mem = devm_request_mem_region(&pdev->dev, mem_base->start,
++	adc->mem = devm_request_mem_region(dev, mem_base->start,
+ 					   INGENIC_REG_ADC_AUX_BASE, pdev->name);
+ 	if (!adc->mem ||
+-	    !devm_request_mem_region(&pdev->dev, mem_base->start + INGENIC_REG_ADC_CLKDIV,
+-				     mmio_size - INGENIC_REG_ADC_CLKDIV, pdev->name)) {
+-		ret = -EBUSY;
+-		dev_err(&pdev->dev, "Failed to reserve SADC control registers\n");
+-		goto err_free_adc;
+-	}
+-
+-	adc->base = ioremap(adc->mem->start, mmio_size);
+-	if (!adc->base) {
+-		ret = -EBUSY;
+-		dev_err(&pdev->dev, "Failed to ioremap mmio memory\n");
+-		goto err_free_adc;
+-	}
++	    !devm_request_mem_region(dev, mem_base->start + INGENIC_REG_ADC_CLKDIV,
++				     mmio_size - INGENIC_REG_ADC_CLKDIV, pdev->name))
++		return dev_err_probe(dev, -EBUSY, "failed to reserve SADC control registers\n");
+ 
+-	adc->clk = clk_get(&pdev->dev, "gate_sadc");
+-	if (IS_ERR(adc->clk)) {
+-		ret = PTR_ERR(adc->clk);
+-		dev_err(&pdev->dev, "Failed to get clock: %d\n", ret);
+-		goto err_iounmap;
+-	}
++	adc->base = devm_ioremap(dev, mem_base->start, mmio_size);
++	if (!adc->base)
++		return -ENOMEM;
+ 
+-#ifdef CONFIG_SADC_DUMP
+-	ret = sysfs_create_group(&pdev->dev.kobj, &sadc_debug_attr_group);
+-	if (ret) {
+-		dev_err(&pdev->dev, "device create sysfs group failed\n");
++	adc->clk = devm_clk_get_enabled(dev, "gate_sadc");
++	if (IS_ERR(adc->clk))
++		return dev_err_probe(dev, PTR_ERR(adc->clk), "cannot enable SADC clock\n");
+ 
+-		ret = -EINVAL;
++	ret = ingenic_alloc_aux_resources(dev, adc);
++	if (ret)
++		return ret;
++	ret = ingenic_alloc_adc_cells(dev, adc);
++	if (ret)
+ 		return ret;
+-	}
+-#endif
+-
+-	ret = ingenic_alloc_aux_resources(adc);
+-	if (ret < 0) {
+-		dev_err(&pdev->dev, "Failed to allocate aux resources: %d\n", ret);
+-		goto err_free;
+-	}
+-
+-	ret = ingenic_alloc_adc_cells(adc);
+-	if (ret < 0) {
+-		dev_err(&pdev->dev, "Failed to allocate adc cells: %d\n", ret);
+-		goto err_free;
+-	}
+-
+-	ret = setup_adc_irq(adc, np);
+-	if (ret < 0) {
+-		dev_err(&pdev->dev, "Failed to setup adc irq: %d\n", ret);
+-		goto err_free;
+-	}
+-
+-	spin_lock_init(&adc->lock);
+-	//  atomic_set(&adc->clk_ref, 0);
+-
+-	platform_set_drvdata(pdev, adc);
+-
+-	clk_prepare_enable(adc->clk);
+ 
+ 	writew(0x8000, adc->base + INGENIC_REG_ADC_ENABLE);
+ 	writew(0xffff, adc->base + INGENIC_REG_ADC_CTRL);
++	ingenic_adc_clk_div(adc, CLKDIV - 1, CLKDIV_US - 1, CLKDIV_MS - 1);
+ 
+-	clkdiv = CLKDIV - 1;
+-	clkdiv_us = CLKDIV_US - 1;
+-	clkdiv_ms = CLKDIV_MS - 1;
++	ret = setup_adc_irq(dev, adc);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to set up SADC IRQ\n");
+ 
+-	ingenic_adc_clk_div(adc, clkdiv, clkdiv_us, clkdiv_ms);
++	platform_set_drvdata(pdev, adc);
++#ifdef CONFIG_SADC_DUMP
++	ret = devm_device_add_group(dev, &sadc_debug_attr_group);
++	if (ret)
++		return ret;
++#endif
+ 
+-	ret = mfd_add_devices(&pdev->dev, 0, adc->adc_cells, adc->priv->aux_channels, mem_base, adc->irq_base, NULL);
+-	if (ret < 0) {
+-		goto err_clk_put;
+-	}
++	ret = devm_mfd_add_devices(dev, 0, adc->adc_cells, adc->priv->aux_channels,
++				   mem_base, 0, adc->irq_domain);
++	if (ret)
++		return ret;
+ 
+ 	printk("ingenic SADC driver registeres over!\n");
+-
+-	return 0;
+-
+-err_clk_put:
+-	clk_put(adc->clk);
+-err_iounmap:
+-	platform_set_drvdata(pdev, NULL);
+-	iounmap(adc->base);
+-err_free:
+-	kfree(adc->aux_res_ptr);
+-	kfree(adc->adc_cells);
+-err_free_adc:
+-	kfree(adc);
+-	return ret;
+-}
+-
+-static int ingenic_adc_remove(struct platform_device *pdev)
+-{
+-	struct ingenic_adc *adc = platform_get_drvdata(pdev);
+-
+-	clk_disable_unprepare(adc->clk);
+-	mfd_remove_devices(&pdev->dev);
+-
+-	irq_set_handler_data(adc->irq, NULL);
+-	irq_set_chained_handler(adc->irq, NULL);
+-
+-	iounmap(adc->base);
+-
+-	clk_put(adc->clk);
+-
+-	platform_set_drvdata(pdev, NULL);
+-
+-	kfree(adc->aux_res_ptr);
+-	kfree(adc->adc_cells);
+-	kfree(adc);
+-
+ 	return 0;
+ }
+ 
+@@ -522,7 +449,6 @@ MODULE_DEVICE_TABLE(of, sadc_match);
+ 
+ struct platform_driver ingenic_adc_driver = {
+ 	.probe  = ingenic_adc_probe,
+-	.remove = ingenic_adc_remove,
+ 	.driver = {
+ 		.name   = "ingenic-adc",
+ 		.owner  = THIS_MODULE,
 diff --git a/module_drivers/drivers/misc/bt_power_bluesleep.c b/module_drivers/drivers/misc/bt_power_bluesleep.c
 index 6740803a0c27de4d8926fac2116f9ae21bb38a95..22f104b2c729a9321877f4998a52fe91fda82d70 100644
 --- a/module_drivers/drivers/misc/bt_power_bluesleep.c

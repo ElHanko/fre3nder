@@ -39318,10 +39318,10 @@ index 0000000000000000000000000000000000000000..bb822d8086952e6af4bf2bbf51a46aff
 +MODULE_LICENSE("GPL v2");
 diff --git a/module_drivers/drivers/mfd/ingenic_adc.h b/module_drivers/drivers/mfd/ingenic_adc.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..eb14b9c14e093a869d8f9f1d42b9ee47d408c1a1
+index 0000000000000000000000000000000000000000..552468b1075b97295d72ae0884c6d615eee3ba7c
 --- /dev/null
 +++ b/module_drivers/drivers/mfd/ingenic_adc.h
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,321 @@
 +#ifndef __LINUX_INGENIC_ADC_H__
 +#define __LINUX_INGENIC_ADC_H__
 +
@@ -39625,7 +39625,6 @@ index 0000000000000000000000000000000000000000..eb14b9c14e093a869d8f9f1d42b9ee47
 +	void __iomem *base;
 +
 +	int irq;
-+	int irq_base;
 +	struct irq_domain *irq_domain;
 +	struct device_node *np;
 +	struct resource *aux_res_ptr;
