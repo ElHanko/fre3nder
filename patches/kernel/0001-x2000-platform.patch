@@ -29490,7 +29490,7 @@ index 091bfcfef753019f42f3d445455e4e1bab12e9ad..b89a6efec740dcc025fa926418a740dd
  
  static void dwc2_check_param_otg_cap(struct dwc2_hsotg *hsotg)
 diff --git a/drivers/usb/dwc2/platform.c b/drivers/usb/dwc2/platform.c
-index ef0d7307703473ee0d17085fdfe361898c8aedcd..60a91839925a43d79017fdbb03490b6e0d48ee0e 100644
+index ef0d7307703473ee0d17085fdfe361898c8aedcd..826ad40ad651b23ce4b8337ed5c2f9c56e8db103 100644
 --- a/drivers/usb/dwc2/platform.c
 +++ b/drivers/usb/dwc2/platform.c
 @@ -101,16 +101,10 @@ static int __dwc2_lowlevel_hw_enable(struct dwc2_hsotg *hsotg)
@@ -29511,7 +29511,7 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..60a91839925a43d79017fdbb03490b6e
  	}
  
  	if (hsotg->uphy) {
-@@ -135,13 +129,6 @@ static int __dwc2_lowlevel_hw_enable(struct dwc2_hsotg *hsotg)
+@@ -135,13 +129,6 @@ err_dis_clk:
  	if (hsotg->clk)
  		clk_disable_unprepare(hsotg->clk);
  
@@ -29549,7 +29549,7 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..60a91839925a43d79017fdbb03490b6e
  
  	/* Clock */
 -	hsotg->clk = devm_clk_get_optional(hsotg->dev, "otg");
-+	hsotg->clk = of_clk_get(hsotg->dev->of_node, 0);
++	hsotg->clk = devm_clk_get(hsotg->dev, NULL);
  	if (IS_ERR(hsotg->clk))
  		return dev_err_probe(hsotg->dev, PTR_ERR(hsotg->clk), "cannot get otg clock\n");
  
@@ -29571,7 +29571,7 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..60a91839925a43d79017fdbb03490b6e
  	if (hsotg->ll_hw_enabled)
  		dwc2_lowlevel_hw_disable(hsotg);
  }
-@@ -424,6 +400,24 @@ int dwc2_check_core_version(struct dwc2_hsotg *hsotg)
+@@ -424,6 +400,30 @@ int dwc2_check_core_version(struct dwc2_hsotg *hsotg)
  	return 0;
  }
  
@@ -29593,10 +29593,16 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..60a91839925a43d79017fdbb03490b6e
 +
 +static DEVICE_ATTR(dwc2_mode, S_IRUGO, dwc2_mode_show, NULL);
 +
++static struct attribute *dwc2_attrs[] = {
++	&dev_attr_dwc2_mode.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(dwc2);
++
  /**
   * dwc2_driver_probe() - Called when the DWC_otg core is bound to the DWC_otg
   * driver
-@@ -540,30 +534,6 @@ static int dwc2_driver_probe(struct platform_device *dev)
+@@ -540,30 +540,6 @@ static int dwc2_driver_probe(struct platform_device *dev)
  	if (retval)
  		goto error;
  
@@ -29627,16 +29633,7 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..60a91839925a43d79017fdbb03490b6e
  	retval = dwc2_drd_init(hsotg);
  	if (retval) {
  		dev_err_probe(hsotg->dev, retval, "failed to initialize dual-role\n");
-@@ -613,6 +583,8 @@ static int dwc2_driver_probe(struct platform_device *dev)
- 	if (hsotg->dr_mode == USB_DR_MODE_PERIPHERAL)
- 		dwc2_lowlevel_hw_disable(hsotg);
- 
-+	device_create_file(hsotg->dev, &dev_attr_dwc2_mode);
-+
- #if IS_ENABLED(CONFIG_USB_DWC2_PERIPHERAL) || \
- 	IS_ENABLED(CONFIG_USB_DWC2_DUAL_ROLE)
- 	/* Postponed adding a new gadget to the udc class driver list */
-@@ -638,8 +610,6 @@ static int dwc2_driver_probe(struct platform_device *dev)
+@@ -638,8 +614,6 @@ error_drd:
  	dwc2_drd_exit(hsotg);
  
  error_init:
@@ -29645,7 +29642,7 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..60a91839925a43d79017fdbb03490b6e
  error:
  	if (hsotg->ll_hw_enabled)
  		dwc2_lowlevel_hw_disable(hsotg);
-@@ -661,36 +631,7 @@ static int __maybe_unused dwc2_suspend(struct device *dev)
+@@ -661,36 +635,7 @@ static int __maybe_unused dwc2_suspend(struct device *dev)
  
  	dwc2_drd_suspend(dwc2);
  
@@ -29683,7 +29680,7 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..60a91839925a43d79017fdbb03490b6e
  
  	if (is_device_mode)
  		ret = dwc2_gadget_backup_critical_registers(dwc2);
-@@ -754,30 +695,7 @@ static int __maybe_unused dwc2_resume(struct device *dev)
+@@ -754,30 +699,7 @@ static int __maybe_unused dwc2_resume(struct device *dev)
  			return ret;
  	}
  
@@ -29714,6 +29711,14 @@ index ef0d7307703473ee0d17085fdfe361898c8aedcd..60a91839925a43d79017fdbb03490b6e
  
  	if (!dwc2->role_sw) {
  		/* Need to restore FORCEDEVMODE/FORCEHOSTMODE */
+@@ -802,6 +724,7 @@ static struct platform_driver dwc2_platform_driver = {
+ 		.of_match_table = dwc2_of_match_table,
+ 		.acpi_match_table = ACPI_PTR(dwc2_acpi_match),
+ 		.pm = &dwc2_dev_pm_ops,
++		.dev_groups = dwc2_groups,
+ 	},
+ 	.probe = dwc2_driver_probe,
+ 	.remove = dwc2_driver_remove,
 diff --git a/drivers/usb/gadget/Kconfig b/drivers/usb/gadget/Kconfig
 index 76521555e3c14c29aa09f448168a6affc6bfa02a..39b81378e76633dc796c5c324286610ec982883d 100644
 --- a/drivers/usb/gadget/Kconfig
