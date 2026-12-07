@@ -4565,10 +4565,36 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..ea569fb00f95ea662c03d50e97b117c4
  }
  
 diff --git a/module_drivers/drivers/rtc/rtc-ingenic.c b/module_drivers/drivers/rtc/rtc-ingenic.c
-index 36b2b88fb6731bfc25c0f1d7fa1a4bb253b34f64..62f9fc7b3946e2f4fbfa1188fc5fb50fd19ceff6 100644
+index 36b2b88fb6731bfc25c0f1d7fa1a4bb253b34f64..484b49dd7a1ccb8c535d724048913f4c5f16555d 100644
 --- a/module_drivers/drivers/rtc/rtc-ingenic.c
 +++ b/module_drivers/drivers/rtc/rtc-ingenic.c
-@@ -177,7 +177,11 @@ static void ingenic_rtc_irq_work(struct work_struct *work)
+@@ -143,6 +143,7 @@ static void ingenic_rtc_irq_work(struct work_struct *work)
+ 	unsigned long events;
+ 	struct ingenic_rtc *rtc =  container_of(work, struct ingenic_rtc, work);
+ 
++	mutex_lock(&rtc->mutexlock);
+ 	rtsr = ingenic_rtc_readl(rtc, RTC_RTCCR);
+ 	save_rtsr = rtsr;
+ 	//is rtc interrupt
+@@ -162,13 +163,13 @@ static void ingenic_rtc_irq_work(struct work_struct *work)
+ 		events = RTC_UF | RTC_IRQF;
+ 	}
+ 
+-	if (events != 0) {
+-		rtc_update_irq(rtc->rtc, 1, events);
+-	}
+-
+ 	if (rtsr != save_rtsr) {
+ 		ingenic_rtc_writel(rtc, RTC_RTCCR, rtsr);
+ 	}
++	mutex_unlock(&rtc->mutexlock);
++
++	if (events)
++		rtc_update_irq(rtc->rtc, 1, events);
+ 
+ 	enable_irq(rtc->irq);
+ 
+@@ -177,7 +178,11 @@ static void ingenic_rtc_irq_work(struct work_struct *work)
  
  static irqreturn_t ingenic_rtc_interrupt(int irq, void *dev_id)
  {
@@ -4581,7 +4607,32 @@ index 36b2b88fb6731bfc25c0f1d7fa1a4bb253b34f64..62f9fc7b3946e2f4fbfa1188fc5fb50f
  	disable_irq_nosync(rtc->irq);
  	schedule_work(&rtc->work);
  	return IRQ_HANDLED;
-@@ -486,120 +490,87 @@ static const struct of_device_id ingenic_rtc_of_match[] = {
+@@ -230,6 +235,8 @@ static int ingenic_rtc_ioctl(struct device *dev, unsigned int cmd,
+                              unsigned long arg)
+ {
+ 	struct ingenic_rtc *rtc = dev_get_drvdata(dev);
++
++	guard(mutex)(&rtc->mutexlock);
+ 	switch (cmd) {
+ 	case SET_PD_STEP:
+ 		enter_hib_mode(rtc);
+@@ -320,6 +327,7 @@ static int ingenic_rtc_read_alarm(struct device *dev, struct rtc_wkalrm *alrm)
+ 	unsigned int rtc_rcr, tmp;
+ 	struct ingenic_rtc *rtc = dev_get_drvdata(dev);
+ 
++	guard(mutex)(&rtc->mutexlock);
+ 	tmp = ingenic_rtc_readl(rtc, RTC_RTCSAR);
+ 	m_rtc_time64_to_tm(tmp, &rtc->rtc_alarm);
+ 	memcpy(&alrm->time, &rtc->rtc_alarm, sizeof(struct rtc_time));
+@@ -345,6 +353,7 @@ static int ingenic_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *alrm)
+ 		         alrm->time.tm_min, alrm->time.tm_sec);
+ 		time = m_rtc_tm_to_time64(&alrm->time);
+ 		ingenic_rtc_writel(rtc, RTC_RTCSAR, time);
++		rtc->rtc_alarm = alrm->time;
+ 		tmp = ingenic_rtc_readl(rtc, RTC_RTCCR);
+ 		tmp &= ~RTCCR_AF;
+ 		tmp |= RTCCR_AIE | RTCCR_AE;
+@@ -486,120 +495,88 @@ static const struct of_device_id ingenic_rtc_of_match[] = {
  };
  MODULE_DEVICE_TABLE(of, ingenic_rtc_of_match);
  
@@ -4589,10 +4640,11 @@ index 36b2b88fb6731bfc25c0f1d7fa1a4bb253b34f64..62f9fc7b3946e2f4fbfa1188fc5fb50f
 +static void ingenic_rtc_stop(void *data)
  {
 +	struct ingenic_rtc *rtc = data;
-+
+ 
++	guard(mutex)(&rtc->mutexlock);
 +	ingenic_rtc_clrl(rtc, RTC_RTCCR, RTCCR_1HZIE | RTCCR_AIE);
 +}
- 
++
 +static void ingenic_rtc_release_wakeup(void *data)
 +{
 +	device_init_wakeup(data, false);
@@ -4644,16 +4696,16 @@ index 36b2b88fb6731bfc25c0f1d7fa1a4bb253b34f64..62f9fc7b3946e2f4fbfa1188fc5fb50f
 -		ret = rtc->irq;
 -		goto err_nosrc;
 -	}
-+	if (rtc->irq < 0)
-+		return rtc->irq;
- 
+-
 -	rtc->res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 -	if (rtc->res == NULL) {
 -		dev_err(&pdev->dev, "failed to get memory region resource\n");
 -		ret = -ENXIO;
 -		goto err_nosrc;
 -	}
--
++	if (rtc->irq < 0)
++		return rtc->irq;
+ 
 -	rtc->res = request_mem_region(rtc->res->start,
 -	                              rtc->res->end - rtc->res->start + 1, pdev->name);
 -	if (rtc->res == NULL) {
@@ -4754,6 +4806,38 @@ index 36b2b88fb6731bfc25c0f1d7fa1a4bb253b34f64..62f9fc7b3946e2f4fbfa1188fc5fb50f
  }
  
  #ifdef CONFIG_PM
+@@ -610,6 +587,7 @@ static int ingenic_rtc_suspend(struct platform_device *pdev, pm_message_t state)
+ 	unsigned int val;
+ 	unsigned int test_alarm_time, sr_time;
+ 
++	mutex_lock(&rtc->mutexlock);
+ 	val = ingenic_rtc_readl(rtc, RTC_RTCCR);
+ 	if (val & RTCCR_AE) {
+ 		rtc->save_rtccr = val;
+@@ -625,6 +603,7 @@ static int ingenic_rtc_suspend(struct platform_device *pdev, pm_message_t state)
+ 		test_alarm_time =  rtc->os_alarm_time;
+ 	}
+ 	ingenic_rtc_writel(rtc, RTC_RTCSAR, test_alarm_time);
++	mutex_unlock(&rtc->mutexlock);
+ 
+ 	printk("-------suspend count = %d\n", rtc->sleep_count++);
+ #endif
+@@ -643,6 +622,7 @@ static int ingenic_rtc_resume(struct platform_device *pdev)
+ 		disable_irq_wake(rtc->irq);
+ 	}
+ #ifdef CONFIG_SUSPEND_TEST
++	mutex_lock(&rtc->mutexlock);
+ 	if (rtc->save_rtccr & RTCCR_AE) {
+ 		ingenic_rtc_writel(rtc, RTC_RTCSAR, rtc->os_alarm_time);
+ 		ingenic_rtc_writel(rtc, RTC_RTCCR, rtc->save_rtccr);
+@@ -654,6 +634,7 @@ static int ingenic_rtc_resume(struct platform_device *pdev)
+ 		val &= ~(RTCCR_AF | RTCCR_AIE | RTCCR_AE);
+ 		ingenic_rtc_writel(rtc, RTC_RTCCR, val);
+ 	}
++	mutex_unlock(&rtc->mutexlock);
+ #endif
+ 	return 0;
+ }
 diff --git a/module_drivers/drivers/tty/serial/ingenic_uart.c b/module_drivers/drivers/tty/serial/ingenic_uart.c
 index c3fce7bf6bde810720d62d0efb0982e12394815d..108c3abc8e81858d0b5f6d78b67f330c1beba3ac 100644
 --- a/module_drivers/drivers/tty/serial/ingenic_uart.c
