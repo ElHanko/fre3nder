@@ -783,7 +783,7 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..9692092487b8a2955d6f9f13dc3a8c5e
  	return;
  }
 diff --git a/module_drivers/drivers/pwm/pwm-ingenic-v2.c b/module_drivers/drivers/pwm/pwm-ingenic-v2.c
-index fb5c928df9e6812a6e5ec034498183a19207e3ca..5d90da1082fdb9dec2e9cf99fb0f9a3052ad69fa 100644
+index fb5c928df9e6812a6e5ec034498183a19207e3ca..56c037cc7d9beab114a4833fe435d8ef2c041e92 100644
 --- a/module_drivers/drivers/pwm/pwm-ingenic-v2.c
 +++ b/module_drivers/drivers/pwm/pwm-ingenic-v2.c
 @@ -50,18 +50,13 @@
@@ -850,15 +850,25 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..5d90da1082fdb9dec2e9cf99fb0f9a30
  			ret += sprintf(buf + ret, "ch: %02d requested\n", i);
  		} else {
  			ret += sprintf(buf + ret, "ch: %02d unrequested\n", i);
-@@ -793,18 +787,17 @@ static struct device_attribute pwm_device_attributes[] = {
+@@ -790,123 +784,84 @@ static struct device_attribute pwm_device_attributes[] = {
+ 	__ATTR(channels, S_IRUGO, pwm_show_requested_channel, NULL),
+ };
+ 
++static void ingenic_pwm_disable_clock(void *data)
++{
++	clk_disable_unprepare(data);
++}
++
  static int ingenic_pwm_probe(struct platform_device *pdev)
  {
++	struct device *dev = &pdev->dev;
  	struct ingenic_pwm_chip *chip;
 +	struct pwm_chip *pwm_chip;
  	struct resource *res;
- 	int err = 0;
- 	int ret = 0;
- 	int i = 0;
+-	int err = 0;
+-	int ret = 0;
+-	int i = 0;
++	int ret, i;
  
 -	chip = devm_kzalloc(&pdev->dev,
 -	                    sizeof(struct ingenic_pwm_chip), GFP_KERNEL);
@@ -867,17 +877,85 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..5d90da1082fdb9dec2e9cf99fb0f9a30
 -		       __func__, __LINE__);
 -		return -ENOMEM;
 -	}
-+	pwm_chip = devm_pwmchip_alloc(&pdev->dev, INGENIC_PWM_NUM, sizeof(*chip));
++	pwm_chip = devm_pwmchip_alloc(dev, INGENIC_PWM_NUM, sizeof(*chip));
 +	if (IS_ERR(pwm_chip))
 +		return PTR_ERR(pwm_chip);
 +	chip = pwmchip_get_drvdata(pwm_chip);
 +	chip->chip = pwm_chip;
  
  	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
- 	if (res == NULL) {
-@@ -855,15 +848,11 @@ static int ingenic_pwm_probe(struct platform_device *pdev)
- 		}
- 	}
+-	if (res == NULL) {
+-		dev_err(&pdev->dev, "Cannot get IORESOURCE_MEM\n");
+-		return  -ENOENT;
+-	}
++	if (!res)
++		return -ENOENT;
++	chip->iomem = devm_ioremap(dev, res->start, resource_size(res));
++	if (!chip->iomem)
++		return -ENOMEM;
+ 
+ 	chip->irq = platform_get_irq(pdev, 0);
+-	if (chip->irq < 0) {
+-		dev_err(&pdev->dev, "Cannot get %d  IORESOURCE_IRQ\n", chip->irq);
+-		return  -ENOENT;
+-	}
+-
+-	chip->iomem = ioremap(res->start, (res->end - res->start) + 1);
+-	if (chip->iomem == NULL) {
+-		dev_err(&pdev->dev, "Cannot map IO\n");
+-		err = -ENXIO;
+-		goto err_no_iomap;
+-	}
+-
+-	chip->clk_gate = devm_clk_get(&pdev->dev, "gate_pwm");
+-	if (IS_ERR(chip->clk_gate)) {
+-		dev_err(&pdev->dev, "get pwm clk gate failed %ld\n", PTR_ERR(chip->clk_gate));
+-		return PTR_ERR(chip->clk_gate);
+-	}
+-
+-	chip->clk_pwm = devm_clk_get(&pdev->dev, "div_pwm");
+-	if (IS_ERR(chip->clk_pwm)) {
+-		dev_err(&pdev->dev, "get pwm clk failed %ld\n", PTR_ERR(chip->clk_pwm));
+-		return PTR_ERR(chip->clk_pwm);
+-	}
+-
+-	if (chip->clk_gate) {
+-		ret = clk_prepare_enable(chip->clk_gate);
+-		if (ret) {
+-			dev_err(&pdev->dev, "enable pwm clock gate failed!\n");
+-		}
+-	}
+-
+-	if (chip->clk_pwm) {
+-		ret = clk_set_rate(chip->clk_pwm, DEFAULT_PWM_CLK_RATE);
+-		if (ret) {
+-			dev_err(&pdev->dev, "set pwm clock rate failed!\n");
+-		}
+-		ret = clk_prepare_enable(chip->clk_pwm);
+-		if (ret) {
+-			dev_err(&pdev->dev, "enable pwm clock failed!\n");
+-		}
+-	}
++	if (chip->irq < 0)
++		return chip->irq;
++
++	chip->clk_gate = devm_clk_get_enabled(dev, "gate_pwm");
++	if (IS_ERR(chip->clk_gate))
++		return dev_err_probe(dev, PTR_ERR(chip->clk_gate), "cannot enable PWM gate\n");
++
++	chip->clk_pwm = devm_clk_get(dev, "div_pwm");
++	if (IS_ERR(chip->clk_pwm))
++		return dev_err_probe(dev, PTR_ERR(chip->clk_pwm), "cannot get PWM divider\n");
++
++	ret = clk_set_rate(chip->clk_pwm, DEFAULT_PWM_CLK_RATE);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot set PWM clock rate\n");
++	ret = clk_prepare_enable(chip->clk_pwm);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot enable PWM clock\n");
++	ret = devm_add_action_or_reset(dev, ingenic_pwm_disable_clock, chip->clk_pwm);
++	if (ret)
++		return ret;
  
 -	chip->chip.dev = &pdev->dev;
 -	chip->chip.ops = &ingenic_pwm_ops;
@@ -885,40 +963,73 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..5d90da1082fdb9dec2e9cf99fb0f9a30
 -	chip->chip.npwm = INGENIC_PWM_NUM;
 +	chip->chip->ops = &ingenic_pwm_ops;
  	chip->init_level = PWM_INIT_HIGH;
++	mutex_init(&chip->mutex);
  
 -	ret = pwmchip_add(&chip->chip);
-+	ret = pwmchip_add(chip->chip);
- 	if (ret < 0) {
+-	if (ret < 0) {
 -		devm_kfree(&pdev->dev, chip);
- 		return ret;
+-		return ret;
+-	}
++	ret = devm_request_irq(dev, chip->irq, ingenic_pwm_interrupt,
++			       IRQF_SHARED | IRQF_TRIGGER_LOW, "pwm-interrupt", chip);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot request PWM IRQ\n");
+ 
+-	ret = request_irq(chip->irq, ingenic_pwm_interrupt,
+-	                  IRQF_SHARED | IRQF_TRIGGER_LOW, "pwm-interrupt", chip);
+-	if (ret) {
+-		dev_err(&pdev->dev, "request_irq failed !! %d-\n", chip->irq);
+-		goto err_no_iomap;
+-	}
++	ret = devm_pwmchip_add(dev, chip->chip);
++	if (ret)
++		return ret;
+ 
+ 	platform_set_drvdata(pdev, chip);
+-	mutex_init(&chip->mutex);
+-
+ 	for (i = 0; i < ARRAY_SIZE(pwm_device_attributes); i++) {
+-		ret = device_create_file(&pdev->dev, &pwm_device_attributes[i]);
+-		if (ret) {
+-			dev_warn(&pdev->dev, "attribute %d create failed", i);
+-		}
++		ret = device_create_file(dev, &pwm_device_attributes[i]);
++		if (ret)
++			dev_warn(dev, "attribute %d create failed", i);
  	}
  
-@@ -893,20 +882,19 @@ static int ingenic_pwm_probe(struct platform_device *pdev)
- 	return err;
+-	dev_info(&pdev->dev, "ingenic-x2000 Probe of pwm success!\n");
++	dev_info(dev, "ingenic-x2000 Probe of pwm success!\n");
+ 	return 0;
+-
+-err_no_iomap:
+-	iounmap(chip->iomem);
+-
+-	return err;
  }
  
 -static int ingenic_pwm_remove(struct platform_device *pdev)
 +static void ingenic_pwm_remove(struct platform_device *pdev)
  {
- 	struct ingenic_pwm_chip *chip;
- 	chip = platform_get_drvdata(pdev);
- 	if (!chip) {
+-	struct ingenic_pwm_chip *chip;
+-	chip = platform_get_drvdata(pdev);
+-	if (!chip) {
 -		return -ENODEV;
-+		return;
- 	}
+-	}
++	int i;
  
- 	free_irq(chip->irq, chip);
+-	free_irq(chip->irq, chip);
 -	pwmchip_remove(&chip->chip);
-+	pwmchip_remove(chip->chip);
- 	devm_clk_put(&pdev->dev, chip->clk_pwm);
- 	devm_clk_put(&pdev->dev, chip->clk_gate);
+-	devm_clk_put(&pdev->dev, chip->clk_pwm);
+-	devm_clk_put(&pdev->dev, chip->clk_gate);
 -	devm_kfree(&pdev->dev, chip);
 -	return 0;
-+	return;
++	for (i = 0; i < ARRAY_SIZE(pwm_device_attributes); i++)
++		device_remove_file(&pdev->dev, &pwm_device_attributes[i]);
  }
  
  static const struct of_device_id ingenic_pwm_matches[] = {
-@@ -918,25 +906,6 @@ static const struct of_device_id ingenic_pwm_matches[] = {
+@@ -918,25 +873,6 @@ static const struct of_device_id ingenic_pwm_matches[] = {
  #ifdef CONFIG_PM_SLEEP
  static int ingenic_pwm_suspend(struct device *dev)
  {
