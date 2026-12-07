@@ -1340,10 +1340,18 @@ index 6740803a0c27de4d8926fac2116f9ae21bb38a95..22f104b2c729a9321877f4998a52fe91
  
  static const struct of_device_id bt_power_match[] = {
 diff --git a/module_drivers/drivers/mmc/host/ingenic_sdio.c b/module_drivers/drivers/mmc/host/ingenic_sdio.c
-index 5d9722ee60a73a3e6b443a0645a26137fa33a7d9..cd85bb0ca6b6a212cc5e46e09160b9aa73ec8b07 100644
+index 5d9722ee60a73a3e6b443a0645a26137fa33a7d9..96501c8e437b457b9bba9b0d0d1401347e56ef75 100644
 --- a/module_drivers/drivers/mmc/host/ingenic_sdio.c
 +++ b/module_drivers/drivers/mmc/host/ingenic_sdio.c
-@@ -23,7 +23,7 @@
+@@ -2,6 +2,7 @@
+ #include <linux/clk.h>
+ #include <linux/device.h>
+ #include <linux/kernel.h>
++#include <linux/mutex.h>
+ #include <linux/mmc/host.h>
+ #include <linux/mmc/card.h>
+ #include <linux/mmc/mmc.h>
+@@ -23,7 +24,7 @@
  #include <linux/of.h>
  #include <linux/of_irq.h>
  #include <linux/of_platform.h>
@@ -1352,20 +1360,332 @@ index 5d9722ee60a73a3e6b443a0645a26137fa33a7d9..cd85bb0ca6b6a212cc5e46e09160b9aa
  #include <linux/regulator/consumer.h>
  #include <linux/pinctrl/consumer.h>
  
+@@ -34,137 +35,217 @@
+ #endif
+ 
+ struct wifi_data {
++	struct device *dev;
+ 	int sdio_index;
+ 	struct gpio_desc *wifi_reset;
+ 	struct gpio_desc *wifi_irq;
+ 	struct pinctrl *pctrl;
+-	atomic_t rtc32k_ref;
++	struct pinctrl_state *enable;
++	struct pinctrl_state *disable;
++	unsigned int rtc32k_ref;
+ 	struct clk *clk;
+ };
+ 
+ #define MANUALLY_INSERT 2
+ 
+-struct wifi_data wifi_data;
++static struct wifi_data wifi_data;
++static DEFINE_MUTEX(wlan_lock);
++static bool late_init_done;
++
++#ifdef CONFIG_RTC_DRV_PCF8563
++static void rtc32k_clk_put(void *data)
++{
++	clk_put(data);
++}
++#endif
++
+ static int rtc32k_init(struct device *dev, struct wifi_data *wdata)
+ {
+-	atomic_set(&wdata->rtc32k_ref, 0);
+-	wdata->pctrl = NULL;
+-	wdata->clk = NULL;
+ #ifdef CONFIG_RTC_DRV_PCF8563
+-	struct rtc_device *rtc_pdev = NULL;
+-
+-	rtc_pdev = rtc_class_open(CONFIG_RTC_HCTOSYS_DEVICE);
+-	if (rtc_pdev) {
+-		printk("%s is loaded!!!\n", CONFIG_RTC_HCTOSYS_DEVICE);
+-	} else {
+-		printk("%s is not loaded!!!\n", CONFIG_RTC_HCTOSYS_DEVICE);
+-		return -1;
+-	}
+-
+-	{
+-		struct of_phandle_args phandle;
+-		phandle.np = of_find_compatible_node(NULL, NULL, "nxp,pcf8563");
+-		if (phandle.np) {
+-			wdata->clk = of_clk_get_from_provider(&phandle);
+-		}
+-	}
++	struct of_phandle_args phandle = {};
++	struct rtc_device *rtc;
++
++	rtc = rtc_class_open(CONFIG_RTC_HCTOSYS_DEVICE);
++	if (!rtc)
++		return -EPROBE_DEFER;
++	rtc_class_close(rtc);
++
++	phandle.np = of_find_compatible_node(NULL, NULL, "nxp,pcf8563");
++	if (!phandle.np)
++		return -ENODEV;
++	wdata->clk = of_clk_get_from_provider(&phandle);
++	of_node_put(phandle.np);
++	if (IS_ERR(wdata->clk))
++		return PTR_ERR(wdata->clk);
++	return devm_add_action_or_reset(dev, rtc32k_clk_put, wdata->clk);
+ #else
+ 	wdata->pctrl = devm_pinctrl_get(dev);
++	if (IS_ERR(wdata->pctrl))
++		return PTR_ERR(wdata->pctrl);
++	wdata->enable = pinctrl_lookup_state(wdata->pctrl, "enable");
++	if (IS_ERR(wdata->enable))
++		return PTR_ERR(wdata->enable);
++	wdata->disable = pinctrl_lookup_state(wdata->pctrl, "disable");
++	if (IS_ERR(wdata->disable))
++		return PTR_ERR(wdata->disable);
++	return 0;
+ #endif
++}
++
++static int rtc32k_set(struct wifi_data *wdata, bool on)
++{
++	if (wdata->pctrl)
++		return pinctrl_select_state(wdata->pctrl, on ? wdata->enable : wdata->disable);
++	if (on)
++		return clk_prepare_enable(wdata->clk);
++
++	clk_disable_unprepare(wdata->clk);
+ 	return 0;
+ }
+ 
+-void rtc32k_enable(void)
++static int rtc32k_get_locked(void)
+ {
++	int ret;
++
++	if (!wifi_data.dev)
++		return -ENODEV;
++	if (!wifi_data.rtc32k_ref) {
++		ret = rtc32k_set(&wifi_data, true);
++		if (ret)
++			return ret;
++	}
+ 
+-	if (atomic_inc_return(&wifi_data.rtc32k_ref) == 1) {
+-		if (wifi_data.clk) {
+-			printk("@@ rtc.pcf8563 %s @@\n", __func__);
+-			clk_prepare_enable(wifi_data.clk);
+-		}
+-		if (wifi_data.pctrl) {
+-			struct pinctrl_state *state = NULL;
+-			struct pinctrl *p = wifi_data.pctrl;
+-			state = pinctrl_lookup_state(p, "enable");
+-			if (!IS_ERR_OR_NULL(state)) {
+-				pinctrl_select_state(p, state);
+-			}
+-		}
++	wifi_data.rtc32k_ref++;
++	return 0;
++}
++
++static int rtc32k_put_locked(void)
++{
++	int ret;
++
++	if (!wifi_data.rtc32k_ref)
++		return 0;
++	if (wifi_data.rtc32k_ref == 1) {
++		ret = rtc32k_set(&wifi_data, false);
++		if (ret)
++			return ret;
+ 	}
++
++	wifi_data.rtc32k_ref--;
++	return 0;
++}
++
++void rtc32k_enable(void)
++{
++	mutex_lock(&wlan_lock);
++	rtc32k_get_locked();
++	mutex_unlock(&wlan_lock);
+ }
+ EXPORT_SYMBOL(rtc32k_enable);
+ 
+ void rtc32k_disable(void)
+ {
+-	if (atomic_dec_return(&wifi_data.rtc32k_ref) == 0) {
+-		if (wifi_data.clk) {
+-			printk("@@ rtc.pcf8563 %s @@\n", __func__);
+-			clk_disable_unprepare(wifi_data.clk);
+-		}
+-		if (wifi_data.pctrl) {
+-			struct pinctrl_state *state = NULL;
+-			struct pinctrl *p = wifi_data.pctrl;
+-			state = pinctrl_lookup_state(p, "disable");
+-			if (!IS_ERR_OR_NULL(state)) {
+-				pinctrl_select_state(p, state);
+-			}
+-		}
+-	}
++	mutex_lock(&wlan_lock);
++	rtc32k_put_locked();
++	mutex_unlock(&wlan_lock);
+ }
+ EXPORT_SYMBOL(rtc32k_disable);
+ 
+-static const struct of_device_id wlan_ingenic_of_match[] = {
+-	{.compatible = "rtk,rtl8723ds_wlan"},
+-	{},
+-};
++static int ingenic_wlan_power_onoff_locked(int flag)
++{
++	int ret;
++
++	if (!wifi_data.dev)
++		return -ENODEV;
++	if (!flag)
++		return rtc32k_put_locked();
++
++	ret = rtc32k_get_locked();
++	if (ret)
++		return ret;
++
++	ret = ingenic_mmc_clk_ctrl(wifi_data.sdio_index, 1);
++	if (!ret && flag == MANUALLY_INSERT)
++		ret = ingenic_mmc_manual_detect(wifi_data.sdio_index, 1);
++	if (ret)
++		rtc32k_put_locked();
++	return ret;
++}
+ 
+ int ingenic_sdio_wlan_init(struct device *dev, int index)
+ {
+-	struct device_node *np = dev->of_node, *cnp;
+-	int ret = 0;
+-
+-	for_each_child_of_node(np, cnp) {
+-		if (of_device_is_compatible(cnp, "rtk,rtl8723ds_wlan")) {
+-			printk("----rtk,rtl8723ds_wlan\n");
+-			wifi_data.wifi_reset = devm_gpiod_get_optional(dev, "ingenic,sdio-reset", GPIOD_OUT_HIGH);
+-			wifi_data.wifi_irq = devm_gpiod_get_optional(dev, "ingenic,sdio-irq", GPIOD_IN);
+-		}
++	struct wifi_data state = { .dev = dev, .sdio_index = index };
++	struct device_node *child;
++	int ret;
++
++	for_each_child_of_node(dev->of_node, child) {
++		if (!of_device_is_compatible(child, "rtk,rtl8723ds_wlan"))
++			continue;
++
++		state.wifi_reset = devm_gpiod_get_optional(dev, "ingenic,sdio-reset", GPIOD_OUT_HIGH);
++		state.wifi_irq = devm_gpiod_get_optional(dev, "ingenic,sdio-irq", GPIOD_IN);
++		of_node_put(child);
++		if (IS_ERR(state.wifi_reset))
++			return PTR_ERR(state.wifi_reset);
++		if (IS_ERR(state.wifi_irq))
++			return PTR_ERR(state.wifi_irq);
++		break;
+ 	}
+ 
+-	ret = rtc32k_init(dev, &wifi_data);
+-	if (ret) {
+-		dev_err(dev, "Failed to init rtc32k clock!\n");
++	ret = rtc32k_init(dev, &state);
++	if (ret)
+ 		return ret;
+-	}
+-	wifi_data.sdio_index = index;
+ 
+-	return 0;
++	mutex_lock(&wlan_lock);
++	if (wifi_data.dev) {
++		ret = -EBUSY;
++	} else {
++		wifi_data = state;
++		if (late_init_done && index == 1) {
++			ret = ingenic_wlan_power_onoff_locked(MANUALLY_INSERT);
++			if (ret)
++				memset(&wifi_data, 0, sizeof(wifi_data));
++		}
++	}
++	mutex_unlock(&wlan_lock);
++	return ret;
+ }
+ EXPORT_SYMBOL(ingenic_sdio_wlan_init);
+ 
+-int ingenic_bcmdhd_wlan_power_onoff(int flag)
++int ingenic_sdio_wlan_deinit(struct device *dev)
+ {
+-	if (flag) {
+-		printk("wlan power on:%d\n", flag);
+-		rtc32k_enable();
+-		ingenic_mmc_clk_ctrl(wifi_data.sdio_index, 1);
+-		if (flag == MANUALLY_INSERT) {
+-			ingenic_mmc_manual_detect(wifi_data.sdio_index, 1);
+-		}
+-	} else {
+-		printk("wlan power off:%d\n", flag);
+-		rtc32k_disable();
++	int ret = 0;
++
++	mutex_lock(&wlan_lock);
++	if (wifi_data.dev == dev) {
++		if (wifi_data.rtc32k_ref)
++			ret = rtc32k_set(&wifi_data, false);
++		memset(&wifi_data, 0, sizeof(wifi_data));
+ 	}
+-	return 0;
++	mutex_unlock(&wlan_lock);
++	return ret;
++}
+ 
++int ingenic_bcmdhd_wlan_power_onoff(int flag)
++{
++	int ret;
++
++	mutex_lock(&wlan_lock);
++	ret = ingenic_wlan_power_onoff_locked(flag);
++	mutex_unlock(&wlan_lock);
++	return ret;
+ }
+ EXPORT_SYMBOL(ingenic_bcmdhd_wlan_power_onoff);
+ 
+ static int __init ender3_v3_ke_wifi_manual_insert(void)
+ {
+-	if (wifi_data.sdio_index != 1)
+-		return 0;
++	int ret = 0;
+ 
+-	return ingenic_bcmdhd_wlan_power_onoff(MANUALLY_INSERT);
++	mutex_lock(&wlan_lock);
++	late_init_done = true;
++	if (wifi_data.dev && wifi_data.sdio_index == 1)
++		ret = ingenic_wlan_power_onoff_locked(MANUALLY_INSERT);
++	mutex_unlock(&wlan_lock);
++	return ret;
+ }
+ late_initcall(ender3_v3_ke_wifi_manual_insert);
 diff --git a/module_drivers/drivers/mmc/host/sdhci-ingenic.c b/module_drivers/drivers/mmc/host/sdhci-ingenic.c
-index f68c374312d5adc75b849da1980d0769174a8402..7720ea998d011e0a021cf940ec60d7263a8b72ec 100644
+index f68c374312d5adc75b849da1980d0769174a8402..aa23d50aedf79d460766be81b1d1deb701571613 100644
 --- a/module_drivers/drivers/mmc/host/sdhci-ingenic.c
 +++ b/module_drivers/drivers/mmc/host/sdhci-ingenic.c
-@@ -7,7 +7,7 @@
+@@ -6,8 +6,9 @@
+ #include <linux/io.h>
  #include <linux/gpio.h>
  #include <linux/module.h>
++#include <linux/mutex.h>
  #include <linux/of.h>
 -#include <linux/of_gpio.h>
 +#include <linux/gpio/consumer.h>
  #include <linux/of_address.h>
  #include <linux/pm.h>
  #include <linux/pm_runtime.h>
-@@ -130,11 +130,9 @@ static void sdhci_ingenic_set_clock(struct sdhci_host *host, unsigned int clock)
+@@ -28,6 +29,7 @@ extern void mmc_power_off(struct mmc_host *host);
+ #define CAPABILITIES2_SW    0
+ 
+ static LIST_HEAD(manual_list);
++static DEFINE_MUTEX(manual_lock);
+ 
+ #ifdef CONFIG_SOC_X2500
+ 	#define CPM_MSC0_CLK_R      (0xB0000068)
+@@ -130,11 +132,9 @@ static void sdhci_ingenic_set_clock(struct sdhci_host *host, unsigned int clock)
  	struct sdhci_ingenic *sdhci_ing = sdhci_priv(host);
  	unsigned int cpm_msc = sdhci_ingenic_get_cpm_msc(host);
  
@@ -1379,25 +1699,358 @@ index f68c374312d5adc75b849da1980d0769174a8402..7720ea998d011e0a021cf940ec60d726
  
  	if (clock > 400000) {
  		clk_set_parent(sdhci_ing->clk_mux, sdhci_ing->clk_mpll);
-@@ -666,7 +664,7 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
+@@ -270,15 +270,45 @@ static struct sdhci_ops sdhci_ingenic_ops = {
+ };
+ 
+ #ifdef CONFIG_OF
+-static inline void ingenic_mmc_clk_onoff(struct sdhci_ingenic *ingenic_ing, unsigned int on)
++static int ingenic_mmc_clk_onoff(struct sdhci_ingenic *sdhci_ing, bool on)
+ {
++	int ret;
++
++	if (sdhci_ing->clocks_enabled == on)
++		return 0;
++
+ 	if (on) {
+-		clk_prepare_enable(ingenic_ing->clk_cgu);
+-		clk_prepare_enable(ingenic_ing->clk_gate);
++		ret = clk_prepare_enable(sdhci_ing->clk_cgu);
++		if (ret)
++			return ret;
++		ret = clk_prepare_enable(sdhci_ing->clk_gate);
++		if (ret) {
++			clk_disable_unprepare(sdhci_ing->clk_cgu);
++			return ret;
++		}
+ 	} else {
+-		clk_disable_unprepare(ingenic_ing->clk_cgu);
+-		clk_disable_unprepare(ingenic_ing->clk_gate);
++		clk_disable_unprepare(sdhci_ing->clk_gate);
++		clk_disable_unprepare(sdhci_ing->clk_cgu);
+ 	}
++
++	sdhci_ing->clocks_enabled = on;
++	return 0;
++}
++
++static void ingenic_mmc_disable_clocks(void *data)
++{
++	ingenic_mmc_clk_onoff(data, false);
++}
++
++static struct sdhci_ingenic *ingenic_mmc_find_manual_host(int index)
++{
++	struct sdhci_ingenic *sdhci_ing;
++
++	list_for_each_entry(sdhci_ing, &manual_list, list) {
++		if (sdhci_ing->pdev->id == index)
++			return sdhci_ing;
++	}
++	return NULL;
+ }
+ 
+ /**
+@@ -293,25 +323,21 @@ int ingenic_mmc_manual_detect(int index, int on)
+ {
+ 	struct sdhci_ingenic *sdhci_ing;
+ 	struct sdhci_host *host;
+-	struct list_head *pos;
+-
+-	list_for_each(pos, &manual_list) {
+-		sdhci_ing = list_entry(pos, struct sdhci_ingenic, list);
+-		if (sdhci_ing->pdev->id == index) {
+-			break;
+-		} else {
+-			sdhci_ing = NULL;
+-		}
+-	}
++	int ret = -ENODEV;
+ 
+-	if (!sdhci_ing) {
+-		printk("no manual card detect\n");
+-		return -1;
+-	}
++	mutex_lock(&manual_lock);
++	sdhci_ing = ingenic_mmc_find_manual_host(index);
++	if (!sdhci_ing)
++		goto out;
+ 
+ 	host = sdhci_ing->host;
+ 
+ 	if (on) {
++#ifdef CLK_CTRL
++		ret = ingenic_mmc_clk_onoff(sdhci_ing, true);
++		if (ret)
++			goto out;
++#endif
+ 		dev_err(&sdhci_ing->pdev->dev, "card insert manually\n");
+ 		set_bit(INGENIC_MMC_CARD_PRESENT, &sdhci_ing->flags);
+ 		if (index == 1 && sdhci_ing->wlan_reg_on) {
+@@ -322,9 +348,6 @@ int ingenic_mmc_manual_detect(int index, int on)
+ 			mmc_power_up(host->mmc, host->mmc->ocr_avail);
+ 			gpiod_set_raw_value_cansleep(sdhci_ing->wlan_reg_on, 1);
+ 		}
+-#ifdef CLK_CTRL
+-		ingenic_mmc_clk_onoff(sdhci_ing, 1);
+-#endif
+ 		host->flags &= ~SDHCI_DEVICE_DEAD;
+ 		host->quirks |= SDHCI_QUIRK_BROKEN_CARD_DETECTION;
+ 		mmc_detect_change(sdhci_ing->host->mmc, 0);
+@@ -340,7 +363,10 @@ int ingenic_mmc_manual_detect(int index, int on)
+ #endif
+ 	}
+ 
+-	return 0;
++	ret = 0;
++out:
++	mutex_unlock(&manual_lock);
++	return ret;
+ }
+ EXPORT_SYMBOL(ingenic_mmc_manual_detect);
+ 
+@@ -351,26 +377,19 @@ EXPORT_SYMBOL(ingenic_mmc_manual_detect);
+  */
+ int ingenic_mmc_clk_ctrl(int index, int on)
+ {
+-	struct sdhci_ingenic *sdhci_ing;
+-	struct list_head *pos;
+-
+ #ifdef CLK_CTRL
+-	list_for_each(pos, &manual_list) {
+-		sdhci_ing = list_entry(pos, struct sdhci_ingenic, list);
+-		if (sdhci_ing->pdev->id == index) {
+-			break;
+-		} else {
+-			sdhci_ing = NULL;
+-		}
+-	}
++	struct sdhci_ingenic *sdhci_ing;
++	int ret = -ENODEV;
+ 
+-	if (!sdhci_ing) {
+-		printk("no manual card detect\n");
+-		return -1;
+-	}
+-	ingenic_mmc_clk_onoff(sdhci_ing, on);
+-#endif
++	mutex_lock(&manual_lock);
++	sdhci_ing = ingenic_mmc_find_manual_host(index);
++	if (sdhci_ing)
++		ret = ingenic_mmc_clk_onoff(sdhci_ing, on);
++	mutex_unlock(&manual_lock);
++	return ret;
++#else
+ 	return 0;
++#endif
+ }
+ EXPORT_SYMBOL(ingenic_mmc_clk_ctrl);
+ 
+@@ -383,28 +402,21 @@ static int sdhci_ingenic_parse_dt(struct device *dev,
+ 	unsigned int val;
+ 
+ 	card_gpio = devm_kzalloc(dev, sizeof(struct card_gpio), GFP_KERNEL);
+-	if (!card_gpio) {
+-		return 0;
+-	}
++	if (!card_gpio)
++		return -ENOMEM;
+ 	pdata->gpio = card_gpio;
+ 
+ 	pdata->sdr_v18 = devm_gpiod_get_optional(dev, "ingenic,sdr", GPIOD_OUT_HIGH);
+-	if (IS_ERR(pdata->sdr_v18)) {
+-		dev_err(dev, "get ingenic,sdr failed with error %ld\n",
+-		        PTR_ERR(pdata->sdr_v18));
+-	}
++	if (IS_ERR(pdata->sdr_v18))
++		return dev_err_probe(dev, PTR_ERR(pdata->sdr_v18), "cannot get ingenic,sdr GPIO\n");
+ 
+ 	pdata->gpio->pwr = devm_gpiod_get_optional(dev, "ingenic,pwr", GPIOD_OUT_LOW);
+-	if (IS_ERR(pdata->gpio->pwr)) {
+-		dev_err(dev, "get ingenic,pwr failed with error %ld\n",
+-		        PTR_ERR(pdata->gpio->pwr));
+-	}
++	if (IS_ERR(pdata->gpio->pwr))
++		return dev_err_probe(dev, PTR_ERR(pdata->gpio->pwr), "cannot get ingenic,pwr GPIO\n");
+ 
+ 	pdata->gpio->rst = devm_gpiod_get_optional(dev, "ingenic,rst", GPIOD_OUT_LOW);
+-	if (IS_ERR(pdata->gpio->rst)) {
+-		dev_err(dev, "get ingenic,rst failed with error %ld\n",
+-		        PTR_ERR(pdata->gpio->rst));
+-	}
++	if (IS_ERR(pdata->gpio->rst))
++		return dev_err_probe(dev, PTR_ERR(pdata->gpio->rst), "cannot get ingenic,rst GPIO\n");
+ 
+ 	/* assuming internal card detect that will be configured by pinctrl */
+ 	pdata->cd_type = SDHCI_INGENIC_CD_INTERNAL;
+@@ -504,17 +516,22 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
+ 		memcpy(pdata, pdev->dev.platform_data, sizeof(*pdata));
+ 	}
+ 
+-	pdev->id = of_alias_get_id(pdev->dev.of_node, "mmc");
++	if (dev->of_node) {
++		ret = of_alias_get_id(dev->of_node, "mmc");
++		if (ret < 0)
++			return ret;
++		pdev->id = ret;
++	}
+ 
+ 	sprintf(clkname, "div_msc%d", pdev->id);
+ 	sdhci_ing->clk_cgu = devm_clk_get(&pdev->dev, clkname);
+-	if (!sdhci_ing->clk_cgu) {
++	if (IS_ERR(sdhci_ing->clk_cgu)) {
+ 		dev_err(&pdev->dev, "Failed to Get MSC clk!\n");
+ 		return PTR_ERR(sdhci_ing->clk_cgu);
+ 	}
+ 	sprintf(clkname, "gate_msc%d", pdev->id);
+ 	sdhci_ing->clk_gate = devm_clk_get(&pdev->dev, clkname);
+-	if (!sdhci_ing->clk_gate) {
++	if (IS_ERR(sdhci_ing->clk_gate)) {
+ 		dev_err(&pdev->dev, "Failed to Get PWC MSC clk!\n");
+ 		return PTR_ERR(sdhci_ing->clk_gate);
+ 	}
+@@ -537,7 +554,12 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
+ 				     "Failed to get mpll clock\n");
+ #endif
+ 
+-	ingenic_mmc_clk_onoff(sdhci_ing, 1);
++	ret = ingenic_mmc_clk_onoff(sdhci_ing, true);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot enable MSC clocks\n");
++	ret = devm_add_action_or_reset(dev, ingenic_mmc_disable_clocks, sdhci_ing);
++	if (ret)
++		return ret;
+ 
+ 	sdhci_ing->host = host;
+ 	sdhci_ing->dev  = &pdev->dev;
+@@ -556,18 +578,14 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
+ 		}
+ 	}
+ 
+-	host->ioaddr = of_iomap(pdev->dev.of_node, 0);
++	host->ioaddr = devm_platform_ioremap_resource(pdev, 0);
+ 	if (IS_ERR(host->ioaddr)) {
+ 		return PTR_ERR(host->ioaddr);
+ 	}
+ 
+ 	platform_set_drvdata(pdev, host);
+ 
+-	/* sdio for WIFI init*/
+-	if (pdata->sdio_clk) {
+-		ingenic_sdio_wlan_init(&pdev->dev, pdev->id);
+-		list_add(&(sdhci_ing->list), &manual_list);
+-	}
++	INIT_LIST_HEAD(&sdhci_ing->list);
+ 
+ 	host->hw_name = "ingenic-sdhci";
+ 	host->ops = &sdhci_ingenic_ops;
+@@ -628,35 +646,38 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
+ 		host->mmc->caps2 |= pdata->host_caps2;
+ 	}
+ 
+-#ifdef CONFIG_PM_RUNTIME
+-	pm_runtime_enable(&pdev->dev);
+-	pm_runtime_set_autosuspend_delay(&pdev->dev, 50);
+-	pm_runtime_use_autosuspend(&pdev->dev);
+-	pm_suspend_ignore_children(&pdev->dev, 1);
+-#endif
+-
+ 	ret = mmc_of_parse(host->mmc);
+-	if (ret) {
+-		dev_err(dev, "mmc_of_parse() failed\n");
+-		pm_runtime_forbid(&pdev->dev);
+-		pm_runtime_get_noresume(&pdev->dev);
+-		return ret;
+-	}
++	if (ret)
++		return dev_err_probe(dev, ret, "mmc_of_parse() failed\n");
+ 
+ 	sdhci_enable_v4_mode(host);
+ 	ret = sdhci_add_host(host);
+-	if (ret) {
+-		dev_err(dev, "sdhci_add_host() failed\n");
+-		pm_runtime_forbid(&pdev->dev);
+-		pm_runtime_get_noresume(&pdev->dev);
+-		return ret;
++	if (ret)
++		return dev_err_probe(dev, ret, "sdhci_add_host() failed\n");
++
++	if (pdata->sdio_clk) {
++		mutex_lock(&manual_lock);
++		list_add(&sdhci_ing->list, &manual_list);
++		mutex_unlock(&manual_lock);
++		ret = ingenic_sdio_wlan_init(dev, pdev->id);
++		if (ret) {
++			mutex_lock(&manual_lock);
++			list_del_init(&sdhci_ing->list);
++			mutex_unlock(&manual_lock);
++			sdhci_remove_host(host, 1);
++			return dev_err_probe(dev, ret, "WLAN setup failed\n");
++		}
+ 	}
+ 
+ 	/*   enable card  inserted and unplug wake-up system */
+-	if (host->mmc->slot.cd_irq > 0) {
+-		enable_irq_wake(host->mmc->slot.cd_irq);
+-	}
++	if (host->mmc->slot.cd_irq > 0 &&
++	    !enable_irq_wake(host->mmc->slot.cd_irq))
++		sdhci_ing->cd_wake_enabled = true;
+ #ifdef CONFIG_PM_RUNTIME
++	pm_runtime_enable(dev);
++	pm_runtime_set_autosuspend_delay(dev, 50);
++	pm_runtime_use_autosuspend(dev);
++	pm_suspend_ignore_children(dev, 1);
+ 	if (pdata->cd_type != SDHCI_INGENIC_CD_INTERNAL) {
+ 		clk_disable_unprepare(sdhci_ing->clk_cgu);
+ 		/* clk_disable_unprepare(sdhci_ing->clk_gate); */
+@@ -666,33 +687,35 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
  	return 0;
  }
  
 -static int sdhci_ingenic_remove(struct platform_device *pdev)
 +static void sdhci_ingenic_remove(struct platform_device *pdev)
  {
- 	struct sdhci_host *host =  platform_get_drvdata(pdev);
+-	struct sdhci_host *host =  platform_get_drvdata(pdev);
++	struct sdhci_host *host = platform_get_drvdata(pdev);
  	struct sdhci_ingenic *sdhci_ing = sdhci_priv(host);
-@@ -689,10 +687,10 @@ static int sdhci_ingenic_remove(struct platform_device *pdev)
- 	clk_disable_unprepare(sdhci_ing->clk_cgu);
- 	/* clk_disable_unprepare(sdhci_ing->clk_gate); */
  
+-	if (sdhci_ing->ext_cd_irq) {
++	mutex_lock(&manual_lock);
++	list_del_init(&sdhci_ing->list);
++	mutex_unlock(&manual_lock);
++
++	if (sdhci_ing->ext_cd_irq)
+ 		free_irq(sdhci_ing->ext_cd_irq, sdhci_ing);
+-	}
++	if (sdhci_ing->cd_wake_enabled)
++		disable_irq_wake(host->mmc->slot.cd_irq);
+ 
+ #ifdef CONFIG_PM_RUNTIME
+-	if (pdata->cd_type != SDHCI_INGENIC_CD_INTERNAL) {
+-		/* clk_prepare_enable(sdhci_ing->clk_gate); */
++	if (sdhci_ing->pdata->cd_type != SDHCI_INGENIC_CD_INTERNAL)
+ 		clk_prepare_enable(sdhci_ing->clk_cgu);
+-	}
+ #endif
+ 	sdhci_remove_host(host, 1);
+ 
++	if (sdhci_ing->wlan_reg_on)
++		gpiod_set_raw_value_cansleep(sdhci_ing->wlan_reg_on, 0);
++	if (sdhci_ing->pdata->sdio_clk && ingenic_sdio_wlan_deinit(&pdev->dev))
++		dev_warn(&pdev->dev, "cannot disable WLAN 32 kHz clock\n");
++
++#ifdef CONFIG_PM_RUNTIME
+ 	pm_runtime_dont_use_autosuspend(&pdev->dev);
+ 	pm_runtime_disable(&pdev->dev);
+-
+-	clk_disable_unprepare(sdhci_ing->clk_cgu);
+-	/* clk_disable_unprepare(sdhci_ing->clk_gate); */
+-
 -	sdhci_free_host(host);
-+	/* sdhci_alloc_host() now uses devm_mmc_alloc_host(). */
- 	platform_set_drvdata(pdev, NULL);
- 
+-	platform_set_drvdata(pdev, NULL);
+-
 -	return 0;
-+	return;
++#endif
  }
  
  #ifdef CONFIG_PM

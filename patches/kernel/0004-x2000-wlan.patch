@@ -64,14 +64,16 @@ index a9ed7b1c338ca2a3260c1d8b6ac9429c7c1b7f41..0e11b25a9ba80442892fb2a8493c0192
  	if (IS_ERR(host->ioaddr)) {
  		return PTR_ERR(host->ioaddr);
 diff --git a/module_drivers/drivers/mmc/host/sdhci-ingenic.h b/module_drivers/drivers/mmc/host/sdhci-ingenic.h
-index 2f9d611eaa874122bc44728128a16811f9080be0..0f96dea11949dc3b8b8f634ac9fa1bb40ec0565d 100644
+index 2f9d611eaa874122bc44728128a16811f9080be0..253b4c48a65a77175ded4a218964b43c4d75b481 100644
 --- a/module_drivers/drivers/mmc/host/sdhci-ingenic.h
 +++ b/module_drivers/drivers/mmc/host/sdhci-ingenic.h
-@@ -83,6 +83,7 @@ struct sdhci_ingenic {
+@@ -83,6 +83,9 @@ struct sdhci_ingenic {
  	int             ext_cd_gpio;
  	unsigned long           clk_rates;
  	unsigned long           flags;
 +	struct gpio_desc        *wlan_reg_on;
++	bool clocks_enabled;
++	bool cd_wake_enabled;
  };
  
  int ingenic_sdio_wlan_init(struct device *dev, int index);
