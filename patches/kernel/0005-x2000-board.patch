@@ -5680,7 +5680,7 @@ index c36b9809819b5e909b26dfbd4704bbb323238c48..950476dc91d66e071fd0497b46f54ad8
  
  static const struct of_device_id panel_of_match[] = {
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
-index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..7d1a05d2163389682ec9663e3895cd235b40c22d 100644
+index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..ad69720e2ebc1573938a6f250f72157b0131898c 100644
 --- a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
 @@ -76,7 +76,7 @@ struct platform_device *fbdev_pdev = NULL;
@@ -6143,7 +6143,6 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..7d1a05d2163389682ec9663e3895cd23
 +	fbdev_pdev = NULL;
 +	panel_mipi_init_ok = false;
 +	fbdev = platform_get_drvdata(pdev);
-+	platform_set_drvdata(pdev, NULL);
 +	if (!fbdev)
 +		goto out;
  
@@ -6151,6 +6150,7 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..7d1a05d2163389682ec9663e3895cd23
 +#ifdef CONFIG_SYSFS
 +	dpu_sysfs_exit(&fbdev->sysfs);
 +#endif
++	platform_set_drvdata(pdev, NULL);
 +	if (!fbdev->disable_rdma_fb)
 +		unregister_framebuffer(fbdev->fb);
  #ifdef CONFIG_HW_COMPOSER_V4L2_M2M

@@ -53382,10 +53382,10 @@ index 0000000000000000000000000000000000000000..c4c1fb77ca9fb0b9cc8276beace29139
 +
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..9647a5417f57afd835d006777c26d7844bf82da6
+index 0000000000000000000000000000000000000000..e8ad019f1827c7bf0fe4934b247eeee3f8499c0c
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c
-@@ -0,0 +1,2474 @@
+@@ -0,0 +1,2470 @@
 +#include <linux/module.h>
 +#include <linux/kernel.h>
 +#include <linux/errno.h>
@@ -55694,7 +55694,6 @@ index 0000000000000000000000000000000000000000..9647a5417f57afd835d006777c26d784
 +		if (ret)
 +			goto err_dsi;
 +
-+		dctrl->dsi_sysfs_created = !mipi_dsi_sysfs_init(dctrl);
 +	} else if (panel->lcd_type == LCD_TYPE_LVDS_JEIDA || panel->lcd_type == LCD_TYPE_LVDS_VESA) {
 +		dctrl->dsi = jz_lvds_init(panel->dsi_pdata, panel->lcd_type);
 +		if (IS_ERR_OR_NULL(dctrl->dsi)) {
@@ -55702,7 +55701,6 @@ index 0000000000000000000000000000000000000000..9647a5417f57afd835d006777c26d784
 +			goto err_irq;
 +		}
 +
-+		dctrl->dsi_sysfs_created = !mipi_dsi_sysfs_init(dctrl);
 +	}
 +
 +	WRITE_ONCE(dctrl->clocks_enabled, true);
@@ -55729,8 +55727,6 @@ index 0000000000000000000000000000000000000000..9647a5417f57afd835d006777c26d784
 +{
 +	struct device *dev = dctrl->dev;
 +
-+	if (dctrl->dsi_sysfs_created)
-+		mipi_dsi_sysfs_exit(dctrl);
 +	if (dctrl->lcd_type == LCD_TYPE_MIPI_SLCD || dctrl->lcd_type == LCD_TYPE_MIPI_TFT) {
 +		devm_free_irq(dev, dctrl->dsi_irq, dctrl);
 +		cancel_work_sync(&dctrl->dsi_work);
@@ -57216,10 +57212,10 @@ index 0000000000000000000000000000000000000000..44174350cd62031d56108bf44b675fef
 +#endif /* _DPU_REG_H_ */
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..49a63468e2562a959f4ab761ef16b1779a252661
+index 0000000000000000000000000000000000000000..0b3a0abd2df984aaf6522b0e7ab79699aa912305
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer.c
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,126 @@
 +#include <linux/module.h>
 +#include <linux/kernel.h>
 +#include <linux/errno.h>
@@ -57251,37 +57247,39 @@ index 0000000000000000000000000000000000000000..49a63468e2562a959f4ab761ef16b177
 +
 +struct hw_composer_master *hw_composer_init(struct dpu_ctrl *dctrl)
 +{
-+	hw_comp_master = kzalloc(sizeof(struct hw_composer_master), GFP_KERNEL);
-+	if (IS_ERR_OR_NULL(hw_comp_master)) {
-+		return hw_comp_master;
-+	}
++	struct hw_composer_master *master = kzalloc(sizeof(*master), GFP_KERNEL);
 +
-+	hw_comp_master->dctrl = dctrl;
++	if (!master)
++		return NULL;
 +
-+	/*comp mutex??*/
-+	mutex_init(&hw_comp_master->lock);
++	master->dctrl = dctrl;
++	mutex_init(&master->lock);
++	hw_comp_master = master;
 +
-+	return hw_comp_master;
++	return master;
 +}
 +EXPORT_SYMBOL(hw_composer_init);
 +
 +void hw_composer_exit(struct hw_composer_master *comp_master)
 +{
++	if (!comp_master)
++		return;
++	if (hw_comp_master == comp_master)
++		hw_comp_master = NULL;
 +	mutex_destroy(&comp_master->lock);
-+
-+	if (comp_master) {
-+		kfree(comp_master);
-+	}
++	kfree(comp_master);
 +}
 +EXPORT_SYMBOL(hw_composer_exit);
 +
 +struct hw_composer_ctx *hw_composer_create(void *priv_data)
 +{
-+	struct hw_composer_ctx *ctx = kzalloc(sizeof(struct hw_composer_ctx), GFP_KERNEL);
++	struct hw_composer_ctx *ctx;
 +
-+	if (IS_ERR_OR_NULL(ctx)) {
-+		return ctx;
-+	}
++	if (!hw_comp_master)
++		return NULL;
++	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
++	if (!ctx)
++		return NULL;
 +	/*设置ctx的master.*/
 +	ctx->master = hw_comp_master;
 +
@@ -57391,10 +57389,10 @@ index 0000000000000000000000000000000000000000..deb00b5da4df54e2f2172833438034e7
 +#endif
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_fb.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_fb.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..d6fc7e86707565ba88be985cd4591f093987b50b
+index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc3dfda9c2
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_fb.c
-@@ -0,0 +1,862 @@
+@@ -0,0 +1,863 @@
 +#include <linux/module.h>
 +#include <linux/kernel.h>
 +#include <linux/errno.h>
@@ -58252,6 +58250,7 @@ index 0000000000000000000000000000000000000000..d6fc7e86707565ba88be985cd4591f09
 +{
 +
 +	if (compfb) {
++		hw_compfb_unexport(compfb);
 +		kfree(compfb);
 +	}
 +
@@ -60789,10 +60788,10 @@ index 0000000000000000000000000000000000000000..ab5f0f3db5814b3b1d7e092fb1f4ddb6
 +MODULE_LICENSE("GPL");
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..0264b761e3ff74b51529d880ec3781b7115430e2
+index 0000000000000000000000000000000000000000..2baef680f16f8c9bdf0a8f912c6dd546f9cf5521
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c
-@@ -0,0 +1,1179 @@
+@@ -0,0 +1,1181 @@
 +#ifdef CONFIG_SYSFS
 +
 +#include <linux/device.h>
@@ -61768,12 +61767,13 @@ index 0000000000000000000000000000000000000000..0264b761e3ff74b51529d880ec3781b7
 +int dpu_sysfs_init(struct dpu_sysfs *sysfs, struct dpu_ctrl *dctrl, struct hw_compfb_device *compfb)
 +{
 +	int ret = 0;
-+	struct export_info *info = &compfb->export_info;
++	struct export_info *info = NULL;
 +	int export = 0;
 +	int i = 0;
 +
 +	sysfs->dctrl = dctrl;
-+	sysfs->compfb = compfb;
++	if (dctrl->dsi)
++		dctrl->dsi_sysfs_created = !mipi_dsi_sysfs_init(dctrl);
 +#ifdef CONFIG_FB_INGENIC_DUMP
 +	/*1. create debug group.*/
 +	ret = sysfs_create_group(&dctrl->dev->kobj, &lcd_debug_attr_group);
@@ -61819,6 +61819,7 @@ index 0000000000000000000000000000000000000000..0264b761e3ff74b51529d880ec3781b7
 +	}
 +#endif
 +	if (dctrl->support_comp) {
++		info = &compfb->export_info;
 +		of_sysfs_parse_export_info(compfb);
 +		for (i = 0; i < DPU_SUPPORT_MAX_LAYERS; i++) {
 +			if (info->layer_exported[i] == 1) {
@@ -61858,8 +61859,10 @@ index 0000000000000000000000000000000000000000..0264b761e3ff74b51529d880ec3781b7
 +int dpu_sysfs_exit(struct dpu_sysfs *sysfs)
 +{
 +	struct dpu_ctrl *dctrl = sysfs->dctrl;
-+	struct hw_compfb_device *compfb = sysfs->compfb;
 +	int ret = 0;
++
++	if (dctrl->dsi_sysfs_created)
++		mipi_dsi_sysfs_exit(dctrl);
 +
 +	device_remove_file(dctrl->dev, &dev_attr_rdma_destroy);
 +#ifdef CONFIG_SOC_X2600
@@ -61877,8 +61880,6 @@ index 0000000000000000000000000000000000000000..0264b761e3ff74b51529d880ec3781b7
 +#ifdef CONFIG_FB_INGENIC_DUMP
 +	sysfs_remove_group(&dctrl->dev->kobj, &lcd_debug_attr_group);
 +#endif
-+	if (dctrl->support_comp)
-+		hw_compfb_unexport(compfb);
 +	return ret;
 +}
 +
@@ -61974,10 +61975,10 @@ index 0000000000000000000000000000000000000000..0264b761e3ff74b51529d880ec3781b7
 +#endif  // CONFIG_SYSFS
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.h b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7bae89973cfdb4166f80a714d6090f1c099cb36e
+index 0000000000000000000000000000000000000000..553d6826edb32ed61ce0ae64f9a67accc3b08e2c
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.h
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,40 @@
 +#ifndef __DPU_SYSFS_H__
 +#define __DPU_SYSFS_H__
 +
@@ -61985,11 +61986,10 @@ index 0000000000000000000000000000000000000000..7bae89973cfdb4166f80a714d6090f1c
 +#include <linux/device.h>
 +#include <linux/sysfs.h>
 +
++struct hw_compfb_device;
++
 +struct dpu_sysfs {
-+
 +	struct dpu_ctrl *dctrl;
-+	struct hw_compfb_device *compfb;
-+
 +};
 +
 +struct layer_device_attr {
