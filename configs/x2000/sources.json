@@ -21,13 +21,13 @@
     "patch_series": {
       "role": "productive ordered Fre3nder X2000 kernel patch series on the pinned upstream Linux baseline",
       "baseline_ref": "kernel.source.commit",
-      "result_tree": "f41ae109c39b373eb9343d3d3a52ec9245d5e2fb",
+      "result_tree": "cd7aa925fe8a053a74d6b7ce21cf731f2f650ce9",
       "patches": [
         {
           "order": 1,
           "role": "retained Ingenic-derived X2000 platform support after Fre3nder pruning and upstream forward-porting",
           "patch": "patches/kernel/0001-x2000-platform.patch",
-          "patch_sha256": "cfff26adc0479c50d6a8807bccc84c63304b2562ee04917cf35caec86c79087c",
+          "patch_sha256": "be79d7234a269da4760870f0323fd3ee516a79c9a74a492891dc6384203d7924",
           "derived_from_repository": "https://github.com/Llixuma/ingenic-linux-kernel6.6-x2000-v1.0-20250221",
           "derived_from_commit": "a98c2e1f22e4263ddd4153a4eca4db4dcfd2777b"
         },
@@ -59,7 +59,7 @@
           "order": 5,
           "role": "Fre3nder Ender-3 V3 KE board integration, forward-ported to Linux v7.3.4",
           "patch": "patches/kernel/0005-x2000-board.patch",
-          "patch_sha256": "f4a32138c11348cb5a49b350ad9141214697b43b0e9834d227450c3c2f83c867"
+          "patch_sha256": "fee1d4cbe676bb61107f0f292990fe748a80e008613cb54bd57ecd06a3c30395"
         }
       ]
     },

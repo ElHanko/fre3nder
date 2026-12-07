@@ -61946,10 +61946,10 @@ index 0000000000000000000000000000000000000000..7bae89973cfdb4166f80a714d6090f1c
 +#endif
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/include/ingenicfb.h b/module_drivers/drivers/video/fbdev/ingenic/include/ingenicfb.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a732b9eda662f164adc25728e39996440703333f
+index 0000000000000000000000000000000000000000..7d44da12cad854b1d5c40b096d565de19a517fc5
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/include/ingenicfb.h
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,149 @@
 +/* drivers/video/fbdev/ingenic/x2000_v12/ingenicfb.h
 + *
 + * Copyright (C) 2016 Ingenic Semiconductor Inc.
@@ -62097,6 +62097,7 @@ index 0000000000000000000000000000000000000000..a732b9eda662f164adc25728e3999644
 +int pan_init_logo(struct fb_info *fb);
 +
 +extern int ingenicfb_register_panel(struct lcd_panel *panel);
++void ingenicfb_unregister_panel(struct lcd_panel *panel);
 +#endif
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/include/jz_dsim.h b/module_drivers/drivers/video/fbdev/ingenic/include/jz_dsim.h
 new file mode 100644
@@ -62429,10 +62430,10 @@ index 0000000000000000000000000000000000000000..30b73c6708b9cad36ecec809dca55059
 +#endif /* _JZ_MIPI_DSIM_H */
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/include/lcd_panel.h b/module_drivers/drivers/video/fbdev/ingenic/include/lcd_panel.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..da5cc0f5d5211081757e7dad5f63f881b9b17c3a
+index 0000000000000000000000000000000000000000..ebda3af735856ee8db6ebd7273283e30cece395e
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/include/lcd_panel.h
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,160 @@
 +#ifndef __LCD_PANEL_H__
 +#define __LCD_PANEL_H__
 +#include "jz_dsim.h"
@@ -62565,6 +62566,8 @@ index 0000000000000000000000000000000000000000..da5cc0f5d5211081757e7dad5f63f881
 +	unsigned int dsi_phy_iobase;
 +};
 +
++struct module;
++
 +struct lcd_panel {
 +	const char *name;
 +	unsigned int num_modes;
@@ -62587,6 +62590,7 @@ index 0000000000000000000000000000000000000000..da5cc0f5d5211081757e7dad5f63f881
 +	} dither;
 +	unsigned int cur_active_videomode;
 +	struct lcd_panel_ops *ops;
++	struct module *owner;
 +};
 +
 +#endif
