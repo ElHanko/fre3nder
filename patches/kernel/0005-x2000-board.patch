@@ -668,10 +668,232 @@ index 67d289dd6588ac3117bc9e26a3f42957346e44e7..8894f9b517a1eeb03c9cc48daa2cf07d
  	dma->dma_device.copy_align = DMAENGINE_ALIGN_4_BYTES;
  	dma->dma_device.src_addr_widths = BIT(DMA_SLAVE_BUSWIDTH_1_BYTE) | BIT(DMA_SLAVE_BUSWIDTH_2_BYTES)
 diff --git a/module_drivers/drivers/i2c/busses/i2c-ingenic.c b/module_drivers/drivers/i2c/busses/i2c-ingenic.c
-index 567b9e48140cecfaeaab011c8730b2473b383353..7d02d851989f94c1157d75eb6b1879b28ce8ea91 100644
+index 567b9e48140cecfaeaab011c8730b2473b383353..d55f27b30e85399903d925a063d6f698ed3a52f4 100644
 --- a/module_drivers/drivers/i2c/busses/i2c-ingenic.c
 +++ b/module_drivers/drivers/i2c/busses/i2c-ingenic.c
-@@ -1121,14 +1121,13 @@ err_clock:
+@@ -142,17 +142,6 @@
+ #define DEBUG_WARN      1
+ 
+ //#define I2C_DEBUG
+-/*
+- *  msg_end_type: The bus control which need to be send at end of transfer.
+- *  @MSG_END_STOP: Send stop pulse at end of transfer.
+- *  @MSG_END_REPEAT_START: Send repeat start at end of transfer.
+- */
+-enum msg_end_type {
+-	MSG_END_STOP,
+-	MSG_END_CONTINUE,
+-	MSG_END_REPEAT_START,
+-};
+-
+ /* I2C Transmit Abort Status Register (I2C_TXABRT) */
+ static const char *abrt_src[] = {
+ 	"I2C_TXABRT_ABRT_7B_ADDR_NOACK",
+@@ -189,8 +178,8 @@ struct i2c_ingenic {
+ 	struct clk *clk;
+ 	struct i2c_adapter adap;
+ 
+-	enum msg_end_type w_end_type;
+-	enum msg_end_type r_end_type;
++	u16 first_cmd;
++	bool stop;
+ 	unsigned char *rbuf;
+ 	unsigned char *wbuf;
+ 	unsigned int rd_len;
+@@ -368,23 +357,13 @@ static inline unsigned int i2c_send_rcmd(struct i2c_ingenic *i2c)
+ 		         __func__, count, i2c->rd_len);
+ #endif
+ 
+-	i2c->rd_len -= count;
++	while (count--) {
++		u16 cmd = I2C_DC_READ | i2c->first_cmd;
+ 
+-	if (!i2c->rd_len) {
+-		while (count > 1) {
+-			i2c_writel(i2c, I2C_DC, I2C_DC_READ);
+-			count--;
+-		}
+-		if (i2c->r_end_type == MSG_END_STOP) {
+-			i2c_writel(i2c, I2C_DC, I2C_DC_READ | I2C_DC_STP);
+-		} else {
+-			i2c_writel(i2c, I2C_DC, I2C_DC_READ);
+-		}
+-	} else {
+-		while (count > 0) {
+-			i2c_writel(i2c, I2C_DC, I2C_DC_READ);
+-			count--;
+-		}
++		i2c->first_cmd = 0;
++		if (!--i2c->rd_len && i2c->stop)
++			cmd |= I2C_DC_STP;
++		i2c_writel(i2c, I2C_DC, cmd);
+ 	}
+ 
+ #ifdef CONFIG_I2C_DEBUG_INFO
+@@ -397,6 +376,21 @@ static inline unsigned int i2c_send_rcmd(struct i2c_ingenic *i2c)
+ 	return 0;
+ }
+ 
++static void i2c_fill_tx_fifo(struct i2c_ingenic *i2c)
++{
++	while (i2c->len && (i2c_readl(i2c, I2C_STA) & I2C_STA_TFNF)) {
++		u16 cmd = *i2c->wbuf++ | i2c->first_cmd;
++
++		i2c->first_cmd = 0;
++		if (!--i2c->len && i2c->stop)
++			cmd |= I2C_DC_STP;
++		i2c_writel(i2c, I2C_DC, cmd);
++	}
++
++	if (!i2c->len)
++		i2c_writel(i2c, I2C_TXTL, 0);
++}
++
+ #ifdef CONFIG_I2C_DEBUG_INFO
+ static ssize_t enable_debug(struct device *dev, struct device_attribute *attr,
+                             const char *buf, size_t size)
+@@ -487,7 +481,7 @@ static irqreturn_t i2c_ingenic_irq(int irqno, void *dev_id)
+ 
+ 	if ((intmsk & I2C_INTM_MTXEMP) && (intst & I2C_INTST_TXEMP)) {
+ 		if (!i2c->len) {
+-			if (i2c->w_end_type != MSG_END_STOP) {
++			if (!i2c->stop) {
+ 				goto END_TRSF_IRQ_HND;
+ 			} else {
+ 				tmp = i2c_readl(i2c, I2C_INTM);
+@@ -495,22 +489,7 @@ static irqreturn_t i2c_ingenic_irq(int irqno, void *dev_id)
+ 				i2c_writel(i2c, I2C_INTM, tmp);
+ 			}
+ 		} else {
+-			while ((i2c->len > 0) &&
+-			       (i2c_readl(i2c, I2C_STA) & I2C_STA_TFNF)) {
+-				tmp = *i2c->wbuf++;
+-				if (i2c->len == 1) {
+-					if (i2c->w_end_type == MSG_END_STOP) {
+-						tmp |= I2C_DC_STP;
+-					}
+-				}
+-
+-				i2c_writel(i2c, I2C_DC, tmp);
+-				i2c->len -= 1;
+-			}
+-
+-			if (i2c->len == 0) {
+-				i2c_writel(i2c, I2C_TXTL, 0);
+-			}
++			i2c_fill_tx_fifo(i2c);
+ 		}
+ 	}
+ 
+@@ -590,8 +569,7 @@ static void txabrt(struct i2c_ingenic *i2c, int src)
+ 	}
+ }
+ 
+-static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len,
+-                            enum msg_end_type end_type)
++static int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len)
+ {
+ 	int ret = 0;
+ 	long timeout;
+@@ -612,7 +590,6 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
+ 	i2c->rd_len = len;
+ 	i2c->len = len;
+ 	i2c->rbuf = buf;
+-	i2c->r_end_type = end_type;
+ 
+ 	i2c_readl(i2c, I2C_CSTP);   /* clear STP bit */
+ 	i2c_readl(i2c, I2C_CTXOF);  /* clear TXOF bit */
+@@ -631,7 +608,7 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
+ 		return -EIO;
+ 
+ 	tmp = I2C_INTM_MRXFL | I2C_INTM_MRXOF | I2C_INTM_MTXABT;
+-	if (end_type == MSG_END_STOP) {
++	if (i2c->stop) {
+ 		tmp |= I2C_INTM_MISTP;
+ 	}
+ 	i2c_writel(i2c, I2C_INTM, tmp);
+@@ -671,8 +648,7 @@ static inline int xfer_read(struct i2c_ingenic *i2c, unsigned char *buf, int len
+ 	return ret;
+ }
+ 
+-static inline int xfer_write(struct i2c_ingenic *i2c, unsigned char *buf, int len,
+-                             enum msg_end_type end_type)
++static int xfer_write(struct i2c_ingenic *i2c, unsigned char *buf, int len)
+ {
+ 	int ret = 0;
+ 	long timeout = TIMEOUT;
+@@ -697,25 +673,10 @@ static inline int xfer_write(struct i2c_ingenic *i2c, unsigned char *buf, int le
+ 	i2c_readl(i2c, I2C_CTXOF);  /* clear TXOF bit */
+ 	i2c_readl(i2c, I2C_CTXABRT);    /* clear TXABRT bit */
+ 
+-	i2c->w_end_type = end_type;
+-	while ((i2c_readl(i2c, I2C_STA) & I2C_STA_TFNF) && (i2c->len > 0)) {
+-		reg_tmp = *i2c->wbuf++;
+-		if (i2c->len == 1) {
+-			if (end_type == MSG_END_STOP) {
+-				reg_tmp |= I2C_DC_STP;
+-			}
+-		}
+-		i2c_writel(i2c, I2C_DC, reg_tmp);
+-
+-		i2c->len -= 1;
+-	}
+-
+-	if (i2c->len == 0) {
+-		i2c_writel(i2c, I2C_TXTL, 0);
+-	}
++	i2c_fill_tx_fifo(i2c);
+ 
+ 	reg_tmp = I2C_INTM_MTXEMP | I2C_INTM_MTXABT | I2C_INTM_MTXOF;
+-	if (end_type == MSG_END_STOP) {
++	if (i2c->stop) {
+ 		reg_tmp |= I2C_INTM_MISTP;
+ 	}
+ 
+@@ -793,6 +754,9 @@ static int i2c_ingenic_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int c
+ 		if ((msg[i].flags & I2C_M_NOSTART) &&
+ 		    (i == 0 || ((msg[i - 1].flags ^ msg[i].flags) & I2C_M_RD)))
+ 			return -EOPNOTSUPP;
++		if (IS_ENABLED(CONFIG_I2C_NON_RESTART_MODE) && i &&
++		    !(msg[i].flags & I2C_M_NOSTART))
++			return -EOPNOTSUPP;
+ 	}
+ 
+ #ifdef CONFIG_I2C_DEBUG_INFO
+@@ -817,14 +781,12 @@ static int i2c_ingenic_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int c
+ 	i2c_writel(i2c, I2C_TAR, msg->addr);
+ 
+ 	for (i = 0; i < count; i++, msg++) {
+-		enum msg_end_type end_type = MSG_END_STOP;
+-		if (i < (count - 1)) {
+-			if (msg[1].flags & I2C_M_NOSTART) {
+-				end_type = MSG_END_CONTINUE;    /* have no STOP and START */
+-			} else {
+-				end_type = MSG_END_REPEAT_START;    /* have no STOP but have RESTART */
+-			}
+-		}
++		i2c->stop = i == count - 1;
++		i2c->first_cmd = 0;
++		/* A direction change generates RESTART without a command bit. */
++		if (i && !(msg->flags & I2C_M_NOSTART) &&
++		    !((msg[-1].flags ^ msg->flags) & I2C_M_RD))
++			i2c->first_cmd = I2C_DC_REST;
+ 
+ 		i2c->transfer_error = 0;
+ 		reinit_completion(&i2c->complete);
+@@ -835,9 +797,9 @@ static int i2c_ingenic_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int c
+ 			         "%s, Now transfer msg: %d\n", __func__, i);
+ #endif
+ 		if (msg->flags & I2C_M_RD) {
+-			ret = xfer_read(i2c, msg->buf, msg->len, end_type);
++			ret = xfer_read(i2c, msg->buf, msg->len);
+ 		} else {
+-			ret = xfer_write(i2c, msg->buf, msg->len, end_type);
++			ret = xfer_write(i2c, msg->buf, msg->len);
+ 		}
+ 		if (ret < 0) {
+ 			reset_ret = i2c_ingenic_reset(i2c);
+@@ -1121,14 +1083,13 @@ err_clock:
  	return ret;
  }
  
