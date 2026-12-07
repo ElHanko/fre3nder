@@ -5734,9 +5734,27 @@ zL?WubdSGp*PQkVQwmIyjB}&$wrq1&YjJtTXfkpvy?bI<zu~8~jIE30Lr#2LDh#b-X
 Y2W{o?gE<o+2><{907*qoM6N<$g0cgX%>V!Z
 
 diff --git a/module_drivers/drivers/watchdog/ingenic_wdt.c b/module_drivers/drivers/watchdog/ingenic_wdt.c
-index 0897014652c7cfbde51c2db2bb9bfe83bacf8b11..cd99713ddbc2fc417dcdad8d333361852a6be339 100644
+index 0897014652c7cfbde51c2db2bb9bfe83bacf8b11..992f0f4c8db61a5aec869b2795502801efb397ef 100644
 --- a/module_drivers/drivers/watchdog/ingenic_wdt.c
 +++ b/module_drivers/drivers/watchdog/ingenic_wdt.c
+@@ -17,6 +17,7 @@
+ #include <linux/moduleparam.h>
+ #include <linux/types.h>
+ #include <linux/kernel.h>
++#include <linux/math64.h>
+ #include <linux/miscdevice.h>
+ #include <linux/watchdog.h>
+ #include <linux/init.h>
+@@ -45,8 +46,7 @@ MODULE_PARM_DESC(nowayout,
+ static unsigned int heartbeat = DEFAULT_HEARTBEAT;
+ module_param(heartbeat, uint, 0);
+ MODULE_PARM_DESC(heartbeat,
+-                 "Watchdog heartbeat period in seconds from 1 to "
+-                 __MODULE_STRING(MAX_HEARTBEAT) ", default "
++                 "Watchdog heartbeat period in seconds, default "
+                  __MODULE_STRING(DEFAULT_HEARTBEAT));
+ 
+ #if 0
 @@ -90,10 +90,10 @@ static irqreturn_t ingenic_wdt_interrupt(int irq, void *dev_id)
  
  	struct ingenic_wdt_drvdata *drvdata = (struct ingenic_wdt_drvdata *)(dev_id);
@@ -5752,7 +5770,91 @@ index 0897014652c7cfbde51c2db2bb9bfe83bacf8b11..cd99713ddbc2fc417dcdad8d33336185
  #else
  	printk("%s:%d ---------------enter interrupt ok ---------------\n", __func__, __LINE__);
  #endif
-@@ -199,7 +199,7 @@ static const struct of_device_id ingenic_wdt_of_matches[] = {
+@@ -126,53 +126,49 @@ static  void wdt_set_half_and_full(struct ingenic_wdt_drvdata *drvdata, unsigned
+ 	writel(tmp, drvdata->base + INGENIC_REG_WDT_TIMER_DATA);
+ }
+ 
+-static int ingenic_wdt_set_timeout(struct watchdog_device *wdt_dev,
+-                                   unsigned int new_timeout)
++static int ingenic_wdt_program_timeout(struct ingenic_wdt_drvdata *drvdata,
++				       unsigned int timeout, bool enable)
+ {
+-	struct ingenic_wdt_drvdata *drvdata = watchdog_get_drvdata(wdt_dev);
+-	unsigned int rtc_clk_rate;
+-	unsigned int timeout_value;
+-	short clock_div = INGENIC_WDT_CLOCK_DIV_1;
++	unsigned long rate = clk_get_rate(drvdata->wdt_clk);
++	unsigned int ticks;
+ 
+-	if (drvdata->timeout != wdt_dev->timeout) {
++	if (!rate || !timeout ||
++	    timeout > div64_ul((u64)INGENIC_WDT_FULL_MAX * 1024, rate))
++		return -EINVAL;
+ 
+-		writeb(0x0, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
+-		rtc_clk_rate = clk_get_rate(drvdata->wdt_clk);
+-
+-		/*new_timeout max = 2047s */
+-		clock_div = INGENIC_WDT_CLOCK_DIV_1024;
+-		timeout_value = rtc_clk_rate * new_timeout / 1024;
+-
+-		if (timeout_value > INGENIC_WDT_FULL_MAX) {
+-			timeout_value = INGENIC_WDT_FULL_MAX;
+-		}
+-
+-		writel(INGENIC_WDT_TIMER_FLAG, drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
+-		writel(INGENIC_WDT_TIMER_STOP, drvdata->base + INGENIC_REG_WDT_TIMER_STOP_CLR);
++	ticks = DIV_ROUND_UP_ULL((u64)rate * timeout, 1024);
++	writeb(0, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
++	writel(INGENIC_WDT_TIMER_FLAG, drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
++	writel(INGENIC_WDT_TIMER_STOP, drvdata->base + INGENIC_REG_WDT_TIMER_STOP_CLR);
++	wdt_set_half_and_full(drvdata, ticks, 'F');
++	wdt_set_half_and_full(drvdata, ticks * 2 / 3, 'H');
++	writew(INGENIC_WDT_CLOCK_DIV_1024 | INGENIC_WDT_CLOCK_RTC | INGENIC_WDT_CLOCK_CLRZ,
++	       drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL);
++	if (enable)
++		writeb(1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
+ 
+-		/*Reach this value set to reboot*/
+-		wdt_set_half_and_full(drvdata, timeout_value, 'F');
++	return 0;
++}
+ 
+-		/*When the set value is reached, the flag bit will be set to 1 and an interrupt will be triggered.*/
+-		wdt_set_half_and_full(drvdata, timeout_value * 2 / 3, 'H');
++static int ingenic_wdt_set_timeout(struct watchdog_device *wdt_dev,
++				   unsigned int new_timeout)
++{
++	struct ingenic_wdt_drvdata *drvdata = watchdog_get_drvdata(wdt_dev);
++	bool running = readb(drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE) & BIT(0);
++	int ret;
+ 
+-		/*set prescal clzr rtc_en*/
+-		writew(clock_div | INGENIC_WDT_CLOCK_RTC | INGENIC_WDT_CLOCK_CLRZ, drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL);
+-		writeb(0x1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
++	ret = ingenic_wdt_program_timeout(drvdata, new_timeout, running);
++	if (!ret)
++		wdt_dev->timeout = new_timeout;
+ 
+-		drvdata->timeout = wdt_dev->timeout = new_timeout;
+-	}
+-	return 0;
++	return ret;
+ }
+ 
+ static int ingenic_wdt_start(struct watchdog_device *wdt_dev)
+ {
+ 	struct ingenic_wdt_drvdata *drvdata = watchdog_get_drvdata(wdt_dev);
+-	writel(INGENIC_WDT_TIMER_FLAG, drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
+-	writeb(0x1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
+-	//ingenic_wdt_set_timeout(wdt_dev, wdt_dev->timeout);
+ 
+-	return 0;
++	return ingenic_wdt_program_timeout(drvdata, wdt_dev->timeout, true);
+ }
+ 
+ static int ingenic_wdt_stop(struct watchdog_device *wdt_dev)
+@@ -199,25 +195,24 @@ static const struct of_device_id ingenic_wdt_of_matches[] = {
  	{ .compatible = "ingenic,watchdog", .data = NULL },
  	{},
  };
@@ -5761,24 +5863,148 @@ index 0897014652c7cfbde51c2db2bb9bfe83bacf8b11..cd99713ddbc2fc417dcdad8d33336185
  
  #ifdef CONFIG_PM_SLEEP
  static int ingenic_wdt_suspend(struct device *dev)
-@@ -286,6 +286,16 @@ static int ingenic_wdt_probe(struct platform_device *pdev)
- 	clk_prepare_enable(drvdata->wdt_clk);
- 	clk_prepare_enable(drvdata->tcu_clk);
+ {
+ 	struct ingenic_wdt_drvdata *drvdata = dev_get_drvdata(dev);
+-	writeb(0x0, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
+-	return 0;
++
++	drvdata->resume_running = readb(drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE) & BIT(0);
++	return ingenic_wdt_stop(&drvdata->wdt);
+ }
  
+ static int ingenic_wdt_resume(struct device *dev)
+ {
+ 	struct ingenic_wdt_drvdata *drvdata = dev_get_drvdata(dev);
+-	if (drvdata->timeout) {
+-		writel(INGENIC_WDT_TIMER_FLAG, drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
+-		writeb(0x1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
+-		//ping
+-		writel(readl(drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL) | INGENIC_WDT_CLOCK_CLRZ, drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL);
+-	}
++
++	if (drvdata->resume_running)
++		return ingenic_wdt_start(&drvdata->wdt);
++
+ 	return 0;
+ }
+ 
+@@ -225,73 +220,67 @@ static SIMPLE_DEV_PM_OPS(ingenic_wdt_pm_ops, ingenic_wdt_suspend, ingenic_wdt_re
+ #endif  // CONFIG_PM_SLEEP
+ static int ingenic_wdt_probe(struct platform_device *pdev)
+ {
++	struct device *dev = &pdev->dev;
+ 	struct ingenic_wdt_drvdata *drvdata;
+ 	struct watchdog_device *ingenic_wdt;
+-	struct resource *res;
++	unsigned long rate;
+ 	int ret;
+ 
+-	drvdata = devm_kzalloc(&pdev->dev, sizeof(struct ingenic_wdt_drvdata),
+-	                       GFP_KERNEL);
+-	if (!drvdata) {
+-		dev_err(&pdev->dev, "Unable to alloacate watchdog device\n");
++	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
++	if (!drvdata)
+ 		return -ENOMEM;
+-	}
+ 
+ 	drvdata->irq = platform_get_irq(pdev, 0);
+-	if (drvdata->irq < 0) {
+-		dev_err(&pdev->dev, "no irq for watchdog tick\n");
+-		ret = drvdata->irq;
+-		goto err_nosrc;
+-	}
++	if (drvdata->irq < 0)
++		return drvdata->irq;
+ 
+-	if (heartbeat < 1 || heartbeat > MAX_HEARTBEAT) {
+-		heartbeat = DEFAULT_HEARTBEAT;
+-	}
++	drvdata->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(drvdata->base))
++		return PTR_ERR(drvdata->base);
++
++	drvdata->wdt_clk = devm_clk_get_enabled(dev, "mux_wdt");
++	if (IS_ERR(drvdata->wdt_clk))
++		return dev_err_probe(dev, PTR_ERR(drvdata->wdt_clk), "cannot enable WDT clock\n");
++
++#if ((defined CONFIG_SOC_X2600) || (defined CONFIG_SOC_AD100))
++	drvdata->tcu_clk = devm_clk_get_enabled(dev, "gate_tcu0");
++#else
++	drvdata->tcu_clk = devm_clk_get_enabled(dev, "gate_tcu");
++#endif
++	if (IS_ERR(drvdata->tcu_clk))
++		return dev_err_probe(dev, PTR_ERR(drvdata->tcu_clk), "cannot enable TCU clock\n");
++
++	rate = clk_get_rate(drvdata->wdt_clk);
++	if (!rate)
++		return -EINVAL;
+ 
+ 	ingenic_wdt = &drvdata->wdt;
+ 	ingenic_wdt->info = &ingenic_wdt_info;
+ 	ingenic_wdt->ops = &ingenic_wdt_ops;
+-	ingenic_wdt->timeout = heartbeat;
+ 	ingenic_wdt->min_timeout = 1;
+-	ingenic_wdt->max_timeout = MAX_HEARTBEAT;
++	ingenic_wdt->max_timeout = div64_ul((u64)INGENIC_WDT_FULL_MAX * 1024, rate);
++	if (!ingenic_wdt->max_timeout)
++		return -EINVAL;
++	ingenic_wdt->timeout = heartbeat;
++	if (heartbeat < ingenic_wdt->min_timeout || heartbeat > ingenic_wdt->max_timeout)
++		ingenic_wdt->timeout = min_t(unsigned int, DEFAULT_HEARTBEAT, ingenic_wdt->max_timeout);
+ 	watchdog_set_nowayout(ingenic_wdt, nowayout);
+ 	watchdog_set_drvdata(ingenic_wdt, drvdata);
+-	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+-
+-	drvdata->base = devm_ioremap_resource(&pdev->dev, res);
+-	if (IS_ERR(drvdata->base)) {
+-		ret = PTR_ERR(drvdata->base);
+-		goto err_out;
+-	}
+-
+-	drvdata->wdt_clk = devm_clk_get(&pdev->dev, "mux_wdt");
+ 
+-	if (IS_ERR(drvdata->wdt_clk)) {
+-		dev_err(&pdev->dev, "cannot find WDT clock\n");
+-		ret = PTR_ERR(drvdata->wdt_clk);
+-		goto err_out;
+-	}
+-
+-#if ((defined CONFIG_SOC_X2600) || (defined CONFIG_SOC_AD100))
+-	drvdata->tcu_clk = devm_clk_get(&pdev->dev, "gate_tcu0");
+-#else
+-	drvdata->tcu_clk = devm_clk_get(&pdev->dev, "gate_tcu");
 +	/* The watchdog shares the TCU interrupt. Mask its bit until an action exists. */
 +	writel(INGENIC_WDT_TIMER_MASK, drvdata->base + INGENIC_REG_WDT_TIMER_MASK_SET);
 +	writel(INGENIC_WDT_TIMER_FLAG, drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
 +#if IRQ_SWITCH
-+	ret = devm_request_irq(&pdev->dev, drvdata->irq, ingenic_wdt_interrupt,
++	ret = devm_request_irq(dev, drvdata->irq, ingenic_wdt_interrupt,
 +			       IRQF_SHARED | IRQF_TRIGGER_LOW, "watchdog-int", drvdata);
 +	if (ret)
-+		goto err_disable_clk;
-+#endif
-+
- 	ret = watchdog_register_device(&drvdata->wdt);
- 	if (ret < 0) {
- 		goto err_disable_clk;
-@@ -300,25 +310,14 @@ static int ingenic_wdt_probe(struct platform_device *pdev)
++		return ret;
+ #endif
+-	if (IS_ERR(drvdata->tcu_clk)) {
+-		dev_err(&pdev->dev, "cannot find TCU clock\n");
+-		ret = PTR_ERR(drvdata->tcu_clk);
+-		goto err_out;
+-	}
+-
+-	clk_prepare_enable(drvdata->wdt_clk);
+-	clk_prepare_enable(drvdata->tcu_clk);
+ 
+-	ret = watchdog_register_device(&drvdata->wdt);
+-	if (ret < 0) {
+-		goto err_disable_clk;
+-	}
++	ret = watchdog_register_device(ingenic_wdt);
++	if (ret)
++		return ret;
+ #if 0
+-	drvdata->timeout = 0;
+ 	drvdata->restart_handler.notifier_call = ingenic_restart_handler;
+ 	drvdata->restart_handler.priority = 128;
+ 	ret = register_restart_handler(&drvdata->restart_handler);
+@@ -300,48 +289,23 @@ static int ingenic_wdt_probe(struct platform_device *pdev)
  	}
  #endif
  
@@ -5803,11 +6029,13 @@ index 0897014652c7cfbde51c2db2bb9bfe83bacf8b11..cd99713ddbc2fc417dcdad8d33336185
 -err_free_irq:
 -	free_irq(drvdata->irq, drvdata);
 -#endif
- err_nosrc:
- 	kfree(drvdata);
- err_disable_clk:
-@@ -328,20 +327,18 @@ err_out:
- 	return ret;
+-err_nosrc:
+-	kfree(drvdata);
+-err_disable_clk:
+-	clk_put(drvdata->wdt_clk);
+-	clk_put(drvdata->tcu_clk);
+-err_out:
+-	return ret;
  }
  
 -static int ingenic_wdt_remove(struct platform_device *pdev)
@@ -5815,18 +6043,18 @@ index 0897014652c7cfbde51c2db2bb9bfe83bacf8b11..cd99713ddbc2fc417dcdad8d33336185
  {
  	struct ingenic_wdt_drvdata *drvdata = platform_get_drvdata(pdev);
  
- 	ingenic_wdt_stop(&drvdata->wdt);
- 	unregister_restart_handler(&drvdata->restart_handler);
+-	ingenic_wdt_stop(&drvdata->wdt);
+-	unregister_restart_handler(&drvdata->restart_handler);
 -#if IRQ_SWITCH
 -	free_irq(drvdata->irq, drvdata);
 -#endif
-+	writel(INGENIC_WDT_TIMER_MASK, drvdata->base + INGENIC_REG_WDT_TIMER_MASK_SET);
  	watchdog_unregister_device(&drvdata->wdt);
- 	clk_put(drvdata->wdt_clk);
- 	clk_put(drvdata->tcu_clk);
- 
+-	clk_put(drvdata->wdt_clk);
+-	clk_put(drvdata->tcu_clk);
+-
 -	return 0;
-+	return;
++	writel(INGENIC_WDT_TIMER_MASK, drvdata->base + INGENIC_REG_WDT_TIMER_MASK_SET);
++	ingenic_wdt_stop(&drvdata->wdt);
  }
  
  static struct platform_driver ingenic_wdt_driver = {

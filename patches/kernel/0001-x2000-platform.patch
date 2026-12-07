@@ -67926,10 +67926,10 @@ index 0000000000000000000000000000000000000000..0897014652c7cfbde51c2db2bb9bfe83
 +MODULE_ALIAS("platform:ingenic-wdt");
 diff --git a/module_drivers/drivers/watchdog/ingenic_wdt.h b/module_drivers/drivers/watchdog/ingenic_wdt.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4aff0f2c0557ddd162d492948d8a7eb88b169cc6
+index 0000000000000000000000000000000000000000..3e79842e9c3bb40f41ded59c93f8b8099563eee4
 --- /dev/null
 +++ b/module_drivers/drivers/watchdog/ingenic_wdt.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,64 @@
 +/*
 + * ingenic watchdog_device register definition
 + * Copyright (C) 2014 Ingenic Semiconductor Co., Ltd.
@@ -67980,7 +67980,6 @@ index 0000000000000000000000000000000000000000..4aff0f2c0557ddd162d492948d8a7eb8
 +#define INGENIC_WDT_CLOCK_DIV_1024 (5 << INGENIC_WDT_CLOCK_DIV_SHIFT)
 +
 +#define DEFAULT_HEARTBEAT (15)
-+#define MAX_HEARTBEAT     (2047 * 1000)
 +
 +/*ingenic watchdog drvdata struct*/
 +struct ingenic_wdt_drvdata {
@@ -67990,7 +67989,7 @@ index 0000000000000000000000000000000000000000..4aff0f2c0557ddd162d492948d8a7eb8
 +	void __iomem *base;
 +	struct clk *wdt_clk;
 +	struct clk *tcu_clk;
-+	unsigned int timeout;
++	bool resume_running;
 +	struct notifier_block restart_handler;
 +};
 +
