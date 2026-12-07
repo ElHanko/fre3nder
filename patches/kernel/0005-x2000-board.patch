@@ -444,7 +444,7 @@ index 91cf5e3cd4d261e56fd556be6acad426802094de..3382fc2d49ecd21c455550df3fe0a966
  			cpu_ost_map[index / 2].dev_base = (unsigned int)core_iobase + pv;
  			if (cpu_ost_map[index / 2].cpu_num == 0)
 diff --git a/module_drivers/drivers/dma/ingenic/ingenic_dma.c b/module_drivers/drivers/dma/ingenic/ingenic_dma.c
-index 67d289dd6588ac3117bc9e26a3f42957346e44e7..3fcca9e87c38f53ac4d706a9e607facb0162df4e 100644
+index 67d289dd6588ac3117bc9e26a3f42957346e44e7..a07186796057882da1bca14296ad1ad8ec743d63 100644
 --- a/module_drivers/drivers/dma/ingenic/ingenic_dma.c
 +++ b/module_drivers/drivers/dma/ingenic/ingenic_dma.c
 @@ -45,7 +45,7 @@
@@ -456,6 +456,40 @@ index 67d289dd6588ac3117bc9e26a3f42957346e44e7..3fcca9e87c38f53ac4d706a9e607facb
  
  u32 ingenic_dma_read_dtc(struct dma_chan *chan)
  {
+@@ -661,12 +661,12 @@ static enum dma_status ingenic_dma_tx_status(struct dma_chan *chan,
+ 
+ static void ingenic_dma_start_trans(struct ingenic_dma_chan *dmac)
+ {
+-	static struct virt_dma_desc *vd = NULL;
+ 	struct ingenic_dma_sdesc *sdesc;
+ 	int i;
+ 
+ 	if (!dmac->sdesc) {
+-		vd = vchan_next_desc(&dmac->vc);
++		struct virt_dma_desc *vd = vchan_next_desc(&dmac->vc);
++
+ 		if (!vd) {
+ 			return;
+ 		}
+@@ -675,7 +675,8 @@ static void ingenic_dma_start_trans(struct ingenic_dma_chan *dmac)
+ 
+ 		sdesc = dmac->sdesc = to_ingenic_dma_sdesc(vd);
+ 
+-		if (dmac->fake_cyclic && sdesc->cyclic && vd->tx.callback) {
++		if (dmac->fake_cyclic && sdesc->cyclic &&
++		    (vd->tx.callback || vd->tx.callback_result)) {
+ 			/*
+ 			 * The DMA controller doesn't support triggering an interrupt
+ 			 * after processing each descriptor, only after processing an
+@@ -708,7 +709,7 @@ static void ingenic_dma_start_trans(struct ingenic_dma_chan *dmac)
+ 	} else {
+ 		sdesc = dmac->sdesc;
+ 		WARN_ON_ONCE((!sdesc->cyclic));
+-		WARN_ON_ONCE((!vd->tx.callback));
++		WARN_ON_ONCE(!sdesc->vd.tx.callback && !sdesc->vd.tx.callback_result);
+ 		WARN_ON_ONCE((!dmac->fake_cyclic));
+ 		sdesc->status = STAT_RUNNING;
+ 		sdesc->curr_desc++;
 diff --git a/module_drivers/drivers/i2c/busses/i2c-ingenic.c b/module_drivers/drivers/i2c/busses/i2c-ingenic.c
 index 567b9e48140cecfaeaab011c8730b2473b383353..7d02d851989f94c1157d75eb6b1879b28ce8ea91 100644
 --- a/module_drivers/drivers/i2c/busses/i2c-ingenic.c
