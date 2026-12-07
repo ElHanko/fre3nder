@@ -36233,10 +36233,10 @@ index 0000000000000000000000000000000000000000..6d81983b581e8d14d153e9d2a5e03b83
 +obj-$(CONFIG_I2C_INGENIC)       += i2c-ingenic.o
 diff --git a/module_drivers/drivers/i2c/busses/i2c-ingenic.c b/module_drivers/drivers/i2c/busses/i2c-ingenic.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..7dc9d49ac46b4b46921cbed476419431ae3cc1e8
+index 0000000000000000000000000000000000000000..567b9e48140cecfaeaab011c8730b2473b383353
 --- /dev/null
 +++ b/module_drivers/drivers/i2c/busses/i2c-ingenic.c
-@@ -0,0 +1,1210 @@
+@@ -0,0 +1,1211 @@
 +/* drivers/i2c/busses/i2c-v12-ingenic.c
 + *
 + * Copyright (C) 2014 Ingenic Semiconductor Co., Ltd.
@@ -37277,14 +37277,8 @@ index 0000000000000000000000000000000000000000..7dc9d49ac46b4b46921cbed476419431
 +	sprintf(name, "gate_%s", i2c->adap.name);
 +
 +	i2c->clk = devm_clk_get(&pdev->dev, name);
-+	if (!i2c->clk) {
-+		return -ENODEV;
-+	}
-+
-+	if (clk_prepare(i2c->clk) < 0) {
-+		dev_err(&pdev->dev, "failed to prepare for clk %s\n", __clk_get_name(i2c->clk));
-+		return -ENODEV;
-+	}
++	if (IS_ERR(i2c->clk))
++		return PTR_ERR(i2c->clk);
 +
 +	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 +	if (!res) {
@@ -37301,13 +37295,13 @@ index 0000000000000000000000000000000000000000..7dc9d49ac46b4b46921cbed476419431
 +		return i2c->irq;
 +	}
 +
-+	ret = devm_request_irq(&pdev->dev, i2c->irq,
-+	                       i2c_ingenic_irq, 0, i2c->adap.name, i2c);
-+	if (ret) {
-+		return -ENODEV;
-+	}
++	init_completion(&i2c->complete);
++	ret = clk_prepare_enable(i2c->clk);
++	if (ret)
++		return ret;
 +
-+	clk_enable(i2c->clk);
++	i2c_writel(i2c, I2C_INTM, 0);
++	i2c_readl(i2c, I2C_CINTR);
 +
 +	i2c_set_speed(i2c, i2c->speed_hz);
 +
@@ -37332,20 +37326,23 @@ index 0000000000000000000000000000000000000000..7dc9d49ac46b4b46921cbed476419431
 +
 +	platform_set_drvdata(pdev, i2c);
 +
-+	i2c_ingenic_enable(i2c, 1);
++	ret = i2c_ingenic_enable(i2c, 1);
++	if (ret)
++		goto err_clock;
 +
-+	if ((!IS_ERR(i2c->clk)) && (!i2c->clk_always_enable)) {
++	ret = devm_request_irq(&pdev->dev, i2c->irq, i2c_ingenic_irq, 0,
++			       i2c->adap.name, i2c);
++	if (ret)
++		goto err_clock;
++
++	if (!i2c->clk_always_enable)
 +		clk_disable_unprepare(i2c->clk);
-+	}
-+
-+	init_completion(&i2c->complete);
 +
 +	ret = i2c_add_numbered_adapter(&i2c->adap);
-+	if (ret < 0) {
-+		dev_err(&pdev->dev, KERN_INFO"I2C: Failed to add bus\n");
-+		if ((!IS_ERR(i2c->clk)) && (!i2c->clk_always_enable)) {
++	if (ret) {
++		devm_free_irq(&pdev->dev, i2c->irq, i2c);
++		if (i2c->clk_always_enable)
 +			clk_disable_unprepare(i2c->clk);
-+		}
 +		return ret;
 +	}
 +
@@ -37357,15 +37354,19 @@ index 0000000000000000000000000000000000000000..7dc9d49ac46b4b46921cbed476419431
 +#endif
 +	dev_info(&pdev->dev, "%s success.\n", __func__);
 +	return 0;
++
++err_clock:
++	clk_disable_unprepare(i2c->clk);
++	return ret;
 +}
 +
 +static int i2c_ingenic_remove(struct platform_device *pdev)
 +{
 +	struct i2c_ingenic *i2c = platform_get_drvdata(pdev);
-+	if ((!IS_ERR(i2c->clk)) && (!i2c->clk_always_enable)) {
-+		clk_disable_unprepare(i2c->clk);
-+	}
 +	i2c_del_adapter(&i2c->adap);
++	devm_free_irq(&pdev->dev, i2c->irq, i2c);
++	if (i2c->clk_always_enable)
++		clk_disable_unprepare(i2c->clk);
 +	return 0;
 +}
 +

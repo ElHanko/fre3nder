@@ -328,23 +328,22 @@ index 67d289dd6588ac3117bc9e26a3f42957346e44e7..3fcca9e87c38f53ac4d706a9e607facb
  u32 ingenic_dma_read_dtc(struct dma_chan *chan)
  {
 diff --git a/module_drivers/drivers/i2c/busses/i2c-ingenic.c b/module_drivers/drivers/i2c/busses/i2c-ingenic.c
-index 447382efe2dd952368a8bbbce6edb6baea51d1f5..7147cda58fc78e3796401b7481982db2fb9c175a 100644
+index 567b9e48140cecfaeaab011c8730b2473b383353..7d02d851989f94c1157d75eb6b1879b28ce8ea91 100644
 --- a/module_drivers/drivers/i2c/busses/i2c-ingenic.c
 +++ b/module_drivers/drivers/i2c/busses/i2c-ingenic.c
-@@ -1098,14 +1098,14 @@ static int i2c_ingenic_probe(struct platform_device *pdev)
- 	return 0;
+@@ -1121,14 +1121,13 @@ err_clock:
+ 	return ret;
  }
  
 -static int i2c_ingenic_remove(struct platform_device *pdev)
 +static void i2c_ingenic_remove(struct platform_device *pdev)
  {
  	struct i2c_ingenic *i2c = platform_get_drvdata(pdev);
- 	if ((!IS_ERR(i2c->clk)) && (!i2c->clk_always_enable)) {
- 		clk_disable_unprepare(i2c->clk);
- 	}
  	i2c_del_adapter(&i2c->adap);
+ 	devm_free_irq(&pdev->dev, i2c->irq, i2c);
+ 	if (i2c->clk_always_enable)
+ 		clk_disable_unprepare(i2c->clk);
 -	return 0;
-+	return;
  }
  
  static int i2c_ingenic_suspend(struct platform_device *pdev, pm_message_t state)
