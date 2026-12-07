@@ -444,7 +444,7 @@ index 91cf5e3cd4d261e56fd556be6acad426802094de..3382fc2d49ecd21c455550df3fe0a966
  			cpu_ost_map[index / 2].dev_base = (unsigned int)core_iobase + pv;
  			if (cpu_ost_map[index / 2].cpu_num == 0)
 diff --git a/module_drivers/drivers/dma/ingenic/ingenic_dma.c b/module_drivers/drivers/dma/ingenic/ingenic_dma.c
-index 67d289dd6588ac3117bc9e26a3f42957346e44e7..a07186796057882da1bca14296ad1ad8ec743d63 100644
+index 67d289dd6588ac3117bc9e26a3f42957346e44e7..818df2748e44655e693020bc12e8365b9d2e0de7 100644
 --- a/module_drivers/drivers/dma/ingenic/ingenic_dma.c
 +++ b/module_drivers/drivers/dma/ingenic/ingenic_dma.c
 @@ -45,7 +45,7 @@
@@ -456,6 +456,16 @@ index 67d289dd6588ac3117bc9e26a3f42957346e44e7..a07186796057882da1bca14296ad1ad8
  
  u32 ingenic_dma_read_dtc(struct dma_chan *chan)
  {
+@@ -335,8 +335,8 @@ static struct ingenic_dma_sdesc *ingenic_dma_alloc_swdesc(struct ingenic_dma_cha
+ 			goto err;
+ 		}
+ 		sdesc->nb_desc++;
++		dmac->hdesc_num++;
+ 	}
+-	dmac->hdesc_num += sdesc->nb_desc;
+ 	spin_unlock_irqrestore(&dmac->hdesc_lock, flags);
+ 	return sdesc;
+ err:
 @@ -661,12 +661,12 @@ static enum dma_status ingenic_dma_tx_status(struct dma_chan *chan,
  
  static void ingenic_dma_start_trans(struct ingenic_dma_chan *dmac)
