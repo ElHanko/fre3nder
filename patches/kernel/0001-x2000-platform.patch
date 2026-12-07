@@ -53389,10 +53389,10 @@ index 0000000000000000000000000000000000000000..c4c1fb77ca9fb0b9cc8276beace29139
 +
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..68df9ee9fc7a63b675db03c643eff1949076ebe3
+index 0000000000000000000000000000000000000000..7d48de8dc8539ddd9274f8669e7c781057f502af
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c
-@@ -0,0 +1,2394 @@
+@@ -0,0 +1,2381 @@
 +#include <linux/module.h>
 +#include <linux/kernel.h>
 +#include <linux/errno.h>
@@ -55440,16 +55440,13 @@ index 0000000000000000000000000000000000000000..68df9ee9fc7a63b675db03c643eff194
 +	size = ALIGN(size, DESC_ALIGN);
 +	alloc_size = size * CONFIG_FB_INGENIC_NR_FRAMES * 2;
 +	addr = devm_kzalloc(dctrl->dev, alloc_size, GFP_KERNEL);
++	if (!addr) {
++		dev_err(dctrl->dev, "failed to allocate R-DMA descriptors\n");
++		return -ENOMEM;
++	}
 +	addr_phy = virt_to_phys(addr);
 +	addr = (uint8_t *)CKSEG1ADDR(addr);
 +	dma_cache_wback_inv((unsigned long)addr, alloc_size);
-+
-+	//addr = dma_alloc_coherent(dctrl->dev, alloc_size, &addr_phy, GFP_KERNEL);
-+
-+	if (IS_ERR_OR_NULL(addr)) {
-+		dev_err(dctrl->dev, "Failed to alloc dma desc for rdma!\n");
-+		return -ENOMEM;
-+	}
 +
 +	for (i = 0; i < CONFIG_FB_INGENIC_NR_FRAMES * 2; i++) {
 +		dctrl->sreadesc[i] =
@@ -55485,7 +55482,6 @@ index 0000000000000000000000000000000000000000..68df9ee9fc7a63b675db03c643eff194
 +	unsigned int alloc_size = 0;
 +	dma_addr_t addr_phy = 0;
 +	uint8_t *addr = 0;
-+	int ret = 0;
 +	int i = 0, j = 0;
 +
 +	/*Composer Frame desc. */
@@ -55495,15 +55491,13 @@ index 0000000000000000000000000000000000000000..68df9ee9fc7a63b675db03c643eff194
 +	size = ALIGN(size, DESC_ALIGN);
 +	alloc_size = size * DPU_COMP_MAX_FRAMEDESC;
 +	addr = devm_kzalloc(dctrl->dev, alloc_size, GFP_KERNEL);
-+	addr_phy = virt_to_phys(addr);
-+
-+	addr = (uint8_t *)CKSEG1ADDR(addr);
-+	dma_cache_wback_inv((unsigned long)addr, alloc_size);
-+
-+	if (IS_ERR_OR_NULL(addr)) {
-+		dev_err(dctrl->dev, "Failed to alloc dma desc for rdma!\n");
++	if (!addr) {
++		dev_err(dctrl->dev, "failed to allocate composer frame descriptors\n");
 +		return -ENOMEM;
 +	}
++	addr_phy = virt_to_phys(addr);
++	addr = (uint8_t *)CKSEG1ADDR(addr);
++	dma_cache_wback_inv((unsigned long)addr, alloc_size);
 +
 +	for (i = 0; i < DPU_COMP_MAX_FRAMEDESC; i++) {
 +		dctrl->framedesc[i] =
@@ -55518,14 +55512,14 @@ index 0000000000000000000000000000000000000000..68df9ee9fc7a63b675db03c643eff194
 +	alloc_size = size * DPU_COMP_MAX_FRAMEDESC * DPU_SUPPORT_MAX_LAYERS;
 +
 +	addr = devm_kzalloc(dctrl->dev, alloc_size, GFP_KERNEL);
++	if (!addr) {
++		dev_err(dctrl->dev, "failed to allocate composer layer descriptors\n");
++		return -ENOMEM;
++	}
 +	addr_phy = virt_to_phys(addr);
 +	addr = (uint8_t *)CKSEG1ADDR(addr);
 +	dma_cache_wback_inv((unsigned long)addr, alloc_size);
 +
-+	if (addr == NULL) {
-+		ret = -ENOMEM;
-+		goto err_layer_desc;
-+	}
 +	for (i = 0; i < DPU_COMP_MAX_FRAMEDESC; i++) {
 +		for (j = 0; j < DPU_SUPPORT_MAX_LAYERS; j++) {
 +			dctrl->layerdesc[i][j] = (struct ingenicfb_layerdesc *)
@@ -55541,24 +55535,6 @@ index 0000000000000000000000000000000000000000..68df9ee9fc7a63b675db03c643eff194
 +
 +	dev_info(dctrl->dev, "composer framedesc @ %p size %d\n", dctrl->framedesc[0], dctrl->framedesc_size);
 +	dev_info(dctrl->dev, "composer layerdesc @ %p size %d\n", dctrl->layerdesc[0][0], dctrl->layerdesc_size);
-+	return ret;
-+
-+err_layer_desc:
-+	//dma_free_coherent(dctrl->dev, dctrl->framedesc_size, dctrl->framedesc[0], dctrl->framedesc_phys[0]);
-+	return ret;
-+}
-+
-+static int dpu_ctrl_release_comp_desc(struct dpu_ctrl *dctrl)
-+{
-+#if 0
-+	if (dctrl->framedesc_size) {
-+		dma_free_coherent(dctrl->dev, dctrl->framedesc_size, dctrl->framedesc[0], dctrl->framedesc_phys[0]);
-+	}
-+
-+	if (dctrl->layerdesc_size) {
-+		dma_free_coherent(dctrl->dev, dctrl->layerdesc_size, dctrl->layerdesc[0][0], dctrl->layerdesc_phys[0][0]);
-+	}
-+#endif
 +	return 0;
 +}
 +
@@ -55582,144 +55558,155 @@ index 0000000000000000000000000000000000000000..68df9ee9fc7a63b675db03c643eff194
 + * */
 +int dpu_ctrl_init(struct dpu_ctrl *dctrl, struct lcd_panel *panel)
 +{
-+	int ret = 0;
++	struct device *dev = dctrl->dev;
++	int ret;
 +
-+	dev_info(dctrl->dev, "dpu_ctrl_init start!\n");
++	dev_info(dev, "dpu_ctrl_init start!\n");
 +
 +	spin_lock_init(&dctrl->irq_lock);
++	init_waitqueue_head(&dctrl->wq);
++
++	/* The panel can finish probe after the platform driver has bound. */
++	if (!devres_open_group(dev, dctrl, GFP_KERNEL))
++		return -ENOMEM;
 +
 +	sprintf(dctrl->clk_name, "gate_lcd");
 +	sprintf(dctrl->pclk_name, "div_lcd");
-+
-+	dctrl->clk = devm_clk_get(dctrl->dev, dctrl->clk_name);
++	dctrl->clk = devm_clk_get(dev, dctrl->clk_name);
 +	if (IS_ERR(dctrl->clk)) {
 +		ret = PTR_ERR(dctrl->clk);
-+		dev_err(dctrl->dev, "Failed to get lcd clk\n");
-+
-+		goto err_clk;
++		goto err_group;
 +	}
-+	dctrl->pclk = devm_clk_get(dctrl->dev, dctrl->pclk_name);
++	dctrl->pclk = devm_clk_get(dev, dctrl->pclk_name);
 +	if (IS_ERR(dctrl->pclk)) {
 +		ret = PTR_ERR(dctrl->pclk);
-+		dev_err(dctrl->dev, "Failed to get lcd pclk\n");
-+
-+		goto err_pclk;
++		goto err_group;
 +	}
 +
-+	dctrl->base = of_iomap(dctrl->dev->of_node, 0);
++	dctrl->base = of_iomap(dev->of_node, 0);
 +	if (!dctrl->base) {
-+		dev_err(dctrl->dev,
-+		        "Failed to ioremap register memory region\n");
-+		ret = -EBUSY;
-+		goto err_put_clk;
++		ret = -ENOMEM;
++		goto err_group;
 +	}
-+
 +	dctrl->irq = platform_get_irq(dctrl->pdev, 0);
-+	sprintf(dctrl->irq_name, "lcdc%d", dctrl->pdev->id);
-+	if (devm_request_irq(dctrl->dev, dctrl->irq, dpu_ctrl_irq_handler, 0,
-+	                     dctrl->irq_name, dctrl)) {
-+		dev_err(dctrl->dev, "request irq failed\n");
-+		ret = -EINVAL;
-+		goto err_irq_req;
++	if (dctrl->irq < 0) {
++		ret = dctrl->irq;
++		goto err_iounmap;
 +	}
 +
 +	dctrl->panel = panel;
 +	dctrl->lcd_type = panel->lcd_type;
-+	if (panel->lcd_type == LCD_TYPE_LVDS_JEIDA || panel->lcd_type == LCD_TYPE_LVDS_VESA) {
++	if (panel->lcd_type == LCD_TYPE_LVDS_JEIDA || panel->lcd_type == LCD_TYPE_LVDS_VESA)
 +		ingenic_set_lvds_display_clk(dctrl);
-+	} else {
++	else
 +		ingenic_set_pixclk(dctrl, PICOS2KHZ(dctrl->active_video_mode->pixclock));
-+	}
 +
-+	clk_prepare_enable(dctrl->clk);
-+	clk_prepare_enable(dctrl->pclk);
++	ret = clk_prepare_enable(dctrl->clk);
++	if (ret)
++		goto err_iounmap;
++	ret = clk_prepare_enable(dctrl->pclk);
++	if (ret)
++		goto err_gate;
 +
++	reg_write(dctrl, DC_INTC, 0);
 +	ret = dpu_ctrl_alloc_rdma_desc(dctrl);
-+	if (ret < 0) {
-+		goto err_rdma_desc;
-+	}
-+
++	if (ret)
++		goto err_pclk;
 +	if (dctrl->support_comp) {
 +		ret = dpu_ctrl_alloc_comp_desc(dctrl);
-+		if (ret < 0) {
-+			goto err_comp_desc;
-+		}
++		if (ret)
++			goto err_pclk;
 +	}
 +
-+	init_waitqueue_head(&dctrl->wq);
++	dpu_ctrl_rdma_stop(dctrl, QCK_STOP);
++	dpu_ctrl_comp_stop(dctrl, QCK_STOP);
 +
-+	dpu_ctrl_rdma_stop(dctrl, QCK_STOP);//关闭rdma
-+	dpu_ctrl_comp_stop(dctrl, QCK_STOP);//关闭composer
-+	/*DSI 初始化会依赖pixclk.所以要先设置pixclk.**/
++	sprintf(dctrl->irq_name, "lcdc%d", dctrl->pdev->id);
++	ret = devm_request_irq(dev, dctrl->irq, dpu_ctrl_irq_handler, 0,
++			       dctrl->irq_name, dctrl);
++	if (ret)
++		goto err_pclk;
++
++	/* The DSI configuration depends on the DPU pixel clock. */
 +	if (panel->lcd_type == LCD_TYPE_MIPI_SLCD || panel->lcd_type == LCD_TYPE_MIPI_TFT) {
 +#ifdef CONFIG_SOC_X2600
 +		dctrl->dsi_irq = platform_get_irq(dctrl->pdev, 2);
 +#else
 +		dctrl->dsi_irq = platform_get_irq(dctrl->pdev, 1);
 +#endif
-+		sprintf(dctrl->dsi_irq_name, "dsi-irq");
-+		if (devm_request_irq(dctrl->dev, dctrl->dsi_irq, dsi_irq_handler, 0,
-+		                     dctrl->dsi_irq_name, dctrl)) {
-+			dev_err(dctrl->dev, "request dsi irq failed\n");
-+			ret = -EINVAL;
-+			goto err_irq_req;
++		if (dctrl->dsi_irq < 0) {
++			ret = dctrl->dsi_irq;
++			goto err_irq;
 +		}
-+		INIT_WORK(&dctrl->dsi_work, ingenic_dsi_worker);
 +
 +		dctrl->dsi = jzdsi_init(panel->dsi_pdata);
-+		if (!dctrl->dsi) {
-+			ret = -EINVAL;
-+			goto err_iounmap;
++		if (IS_ERR_OR_NULL(dctrl->dsi)) {
++			ret = dctrl->dsi ? PTR_ERR(dctrl->dsi) : -EINVAL;
++			goto err_irq;
 +		}
-+		mipi_dsi_sysfs_init(dctrl);
++
++		INIT_WORK(&dctrl->dsi_work, ingenic_dsi_worker);
++		sprintf(dctrl->dsi_irq_name, "dsi-irq");
++		ret = devm_request_irq(dev, dctrl->dsi_irq, dsi_irq_handler, 0,
++				       dctrl->dsi_irq_name, dctrl);
++		if (ret)
++			goto err_dsi;
++
++		dctrl->dsi_sysfs_created = !mipi_dsi_sysfs_init(dctrl);
 +	} else if (panel->lcd_type == LCD_TYPE_LVDS_JEIDA || panel->lcd_type == LCD_TYPE_LVDS_VESA) {
 +		dctrl->dsi = jz_lvds_init(panel->dsi_pdata, panel->lcd_type);
-+		if (!dctrl->dsi) {
-+			ret = -EINVAL;
-+			goto err_iounmap;
++		if (IS_ERR_OR_NULL(dctrl->dsi)) {
++			ret = dctrl->dsi ? PTR_ERR(dctrl->dsi) : -EINVAL;
++			goto err_irq;
 +		}
-+		mipi_dsi_sysfs_init(dctrl);
++
++		dctrl->dsi_sysfs_created = !mipi_dsi_sysfs_init(dctrl);
 +	}
 +
-+	dev_info(dctrl->dev, "dpu_ctrl_init success\n");
-+
++	devres_close_group(dev, dctrl);
++	dev_info(dev, "dpu_ctrl_init success\n");
 +	return 0;
-+err_comp_desc:
-+	dpu_ctrl_release_rdma_desc(dctrl);
-+err_rdma_desc:
++
++err_dsi:
 +	jzdsi_remove(dctrl->dsi);
-+err_iounmap:
-+	clk_disable_unprepare(dctrl->pclk);
-+	clk_disable_unprepare(dctrl->clk);
-+	devm_free_irq(dctrl->dev, dctrl->irq, dctrl);
-+	devm_free_irq(dctrl->dev, dctrl->dsi_irq, dctrl);
-+err_irq_req:
-+	iounmap(dctrl->base);
-+err_put_clk:
-+	devm_clk_put(dctrl->dev, dctrl->pclk);
++err_irq:
++	devm_free_irq(dev, dctrl->irq, dctrl);
 +err_pclk:
-+	devm_clk_put(dctrl->dev, dctrl->clk);
-+err_clk:
++	clk_disable_unprepare(dctrl->pclk);
++err_gate:
++	clk_disable_unprepare(dctrl->clk);
++err_iounmap:
++	iounmap(dctrl->base);
++err_group:
++	devres_release_group(dev, dctrl);
 +	return ret;
 +}
 +
 +void dpu_ctrl_exit(struct dpu_ctrl *dctrl)
 +{
-+	dpu_ctrl_rdma_stop(dctrl, QCK_STOP);
-+	dpu_ctrl_comp_stop(dctrl, QCK_STOP);
++	struct device *dev = dctrl->dev;
 +
-+	dpu_ctrl_release_rdma_desc(dctrl);
-+	dpu_ctrl_release_comp_desc(dctrl);
-+
-+	if (dctrl->lcd_type == LCD_TYPE_MIPI_SLCD || dctrl->lcd_type == LCD_TYPE_MIPI_TFT) {
-+		jzdsi_remove(dctrl->dsi);
++	if (dctrl->dsi_sysfs_created)
 +		mipi_dsi_sysfs_exit(dctrl);
++	if (dctrl->lcd_type == LCD_TYPE_MIPI_SLCD || dctrl->lcd_type == LCD_TYPE_MIPI_TFT) {
++		devm_free_irq(dev, dctrl->dsi_irq, dctrl);
++		cancel_work_sync(&dctrl->dsi_work);
++		jzdsi_remove(dctrl->dsi);
++	}
++
++	if (!dctrl->blank) {
++		reg_write(dctrl, DC_INTC, 0);
++		dpu_ctrl_rdma_stop(dctrl, QCK_STOP);
++		dpu_ctrl_comp_stop(dctrl, QCK_STOP);
++	}
++	devm_free_irq(dev, dctrl->irq, dctrl);
++
++	if (!dctrl->blank) {
++		clk_disable_unprepare(dctrl->pclk);
++		clk_disable_unprepare(dctrl->clk);
 +	}
 +	iounmap(dctrl->base);
-+	devm_free_irq(dctrl->dev, dctrl->irq, dctrl);
-+	devm_free_irq(dctrl->dev, dctrl->dsi_irq, dctrl);
-+	devm_clk_put(dctrl->dev, dctrl->pclk);
-+	devm_clk_put(dctrl->dev, dctrl->clk);
++	devres_release_group(dev, dctrl);
 +}
 +
 +int dpu_ctrl_suspend(struct dpu_ctrl *dctrl)
@@ -55789,10 +55776,10 @@ index 0000000000000000000000000000000000000000..68df9ee9fc7a63b675db03c643eff194
 +
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.h b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..982829f905cb2c94a6f64badde997f7ff678c8d7
+index 0000000000000000000000000000000000000000..b63ef7762dea6c152f7cbf045bf497a7876273e8
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.h
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,214 @@
 +#ifndef __DPU_CTRL_H__
 +#define __DPU_CTRL_H__
 +
@@ -55890,6 +55877,7 @@ index 0000000000000000000000000000000000000000..982829f905cb2c94a6f64badde997f7f
 +	int irq;        /* lcdc interrupt num */
 +	int roirq;
 +	int dsi_irq;
++	bool dsi_sysfs_created;
 +	void __iomem *base;
 +	struct resource *mem;
 +	struct device *dev;
