@@ -12,10 +12,11 @@ index 14aebd67bb781171996d45b185be11a91e89803d..347aa1b81f7874ac4433cd3b5458ccab
  
  dtbindingtree := Documentation/devicetree/bindings
 diff --git a/arch/mips/xburst2/soc-x2000/pm.c b/arch/mips/xburst2/soc-x2000/pm.c
-index d98232e7211cc414d138422afdb5cdb1ba0e8fa6..6dbf45fb87c074a809a920d74e1d4afa6a2bbefa 100644
+index d98232e7211cc414d138422afdb5cdb1ba0e8fa6..dfac416c5572d0a3913fae068c45f533d2bacd47 100644
 --- a/arch/mips/xburst2/soc-x2000/pm.c
 +++ b/arch/mips/xburst2/soc-x2000/pm.c
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
++#include <linux/clk.h>
  #include <linux/init.h>
  #include <linux/pm.h>
  #include <linux/ctype.h>
@@ -23,7 +24,7 @@ index d98232e7211cc414d138422afdb5cdb1ba0e8fa6..6dbf45fb87c074a809a920d74e1d4afa
  #include <linux/module.h>
  
  #include <soc/gpio.h>
-@@ -111,18 +112,6 @@ static void soc_pm_sleep(void)
+@@ -111,18 +113,6 @@ static void soc_pm_sleep(void)
  }
  
  
@@ -42,7 +43,7 @@ index d98232e7211cc414d138422afdb5cdb1ba0e8fa6..6dbf45fb87c074a809a920d74e1d4afa
  static void goto_sleep(unsigned int sleep_addr)
  {
  	mb();
-@@ -134,6 +123,7 @@ int x2000_pm_enter(suspend_state_t state)
+@@ -134,6 +124,7 @@ int x2000_pm_enter(suspend_state_t state)
  {
  	unsigned int sleep_addr = 0;
  	unsigned int sleep_level = 0;
@@ -50,7 +51,7 @@ index d98232e7211cc414d138422afdb5cdb1ba0e8fa6..6dbf45fb87c074a809a920d74e1d4afa
  
  	printk("x2000 pm enter!!\n");
  
-@@ -151,7 +141,9 @@ int x2000_pm_enter(suspend_state_t state)
+@@ -151,7 +142,9 @@ int x2000_pm_enter(suspend_state_t state)
  			soc_pm_sleep();
  			sleep_addr = NORMAL_SLEEP_CODE_ADDR;
  		} else if ((state == PM_SUSPEND_MEM) && (SLEEP_LEVEL == FASTBOOT)) {
@@ -61,10 +62,15 @@ index d98232e7211cc414d138422afdb5cdb1ba0e8fa6..6dbf45fb87c074a809a920d74e1d4afa
  			sleep_addr = FASTBOOT_SLEEP_CODE_ADDR;
  			sleep_level = FASTBOOT;
  		} else {
-@@ -237,7 +229,16 @@ static void pm_clear_sleep_level(void)
+@@ -235,9 +228,32 @@ static void pm_clear_sleep_level(void)
+ }
  
+ 
++static struct clk *suspend_intc_clk;
++
  static int x2000_pm_begin(suspend_state_t state)
  {
++	struct clk *clk;
 +	int ret;
 +
  	printk("x2000 suspend begin!\n");
@@ -75,19 +81,33 @@ index d98232e7211cc414d138422afdb5cdb1ba0e8fa6..6dbf45fb87c074a809a920d74e1d4afa
 +			return ret;
 +	}
 +
++	/* The IRQ-off architecture hooks need the clock for their MMIO. */
++	clk = clk_get(NULL, "gate_intc");
++	if (IS_ERR(clk))
++		return PTR_ERR(clk);
++	ret = clk_prepare_enable(clk);
++	if (ret) {
++		clk_put(clk);
++		return ret;
++	}
++	suspend_intc_clk = clk;
++
  	pm_set_sleep_level(state);
  	return 0;
  }
-@@ -246,7 +247,7 @@ static void x2000_pm_end(void)
+@@ -246,7 +262,10 @@ static void x2000_pm_end(void)
  {
  	printk("x2000 pm end!\n");
  	pm_clear_sleep_level();
 -
++	clk_disable_unprepare(suspend_intc_clk);
++	clk_put(suspend_intc_clk);
++	suspend_intc_clk = NULL;
 +	soc_pm_fastboot_finish();
  }
  #if defined CONFIG_KP_AXP
  static int x2000_suspend_prepare(void)
-@@ -292,7 +293,7 @@ static int __init suspend_console_setup(char *str)
+@@ -292,7 +311,7 @@ static int __init suspend_console_setup(char *str)
  	char buf[32];
  	char *s;
  
@@ -412,10 +432,26 @@ index 567b9e48140cecfaeaab011c8730b2473b383353..7d02d851989f94c1157d75eb6b1879b2
  
  static int i2c_ingenic_suspend(struct platform_device *pdev, pm_message_t state)
 diff --git a/module_drivers/drivers/irqchip/irq-ingenic-chip.c b/module_drivers/drivers/irqchip/irq-ingenic-chip.c
-index f38adb5a34c7b72174ecb45e22f231a75dc51235..28f7388fbf0dcc1e541b86579642a2a3cbffa31d 100644
+index f38adb5a34c7b72174ecb45e22f231a75dc51235..8486fb72b556f9f78d0f4769f994a8b17fa81074 100644
 --- a/module_drivers/drivers/irqchip/irq-ingenic-chip.c
 +++ b/module_drivers/drivers/irqchip/irq-ingenic-chip.c
-@@ -349,8 +349,6 @@ static int __init ingenic_intc_of_init(struct device_node *node)
+@@ -22,7 +22,6 @@
+ #include <linux/slab.h>
+ #include <linux/delay.h>
+ #include <linux/irqchip.h>
+-#include <linux/clk.h>
+ 
+ #include <dt-bindings/interrupt-controller/mips-irq.h>
+ 
+@@ -61,7 +60,6 @@ struct core_irq_chips {
+ 	struct irq_chip_data chip_data;
+ 	int irq;
+ 	void __iomem *iobase; /* external intc iobase*/
+-	struct clk *intc_clk;
+ };
+ 
+ static struct core_irq_chip irq_chip_buf[NR_CPUS];
+@@ -349,8 +347,6 @@ static int __init ingenic_intc_of_init(struct device_node *node)
  	struct irq_domain *domain;
  	struct irq_chip_data *chip = &irq_chips->chip_data;
  	int irq, ret;
@@ -424,7 +460,7 @@ index f38adb5a34c7b72174ecb45e22f231a75dc51235..28f7388fbf0dcc1e541b86579642a2a3
  	unsigned int pv;
  	int index = 0;
  	bool boot_cpu_mapped = false;
-@@ -377,7 +375,7 @@ static int __init ingenic_intc_of_init(struct device_node *node)
+@@ -377,7 +373,7 @@ static int __init ingenic_intc_of_init(struct device_node *node)
  
  	irq_chips->irq = irq;
  
@@ -433,7 +469,7 @@ index f38adb5a34c7b72174ecb45e22f231a75dc51235..28f7388fbf0dcc1e541b86579642a2a3
  		if (index % 2) {
  			cpu_intc_map[index / 2].dev_base = (unsigned int)iobase + pv;
  			if (cpu_intc_map[index / 2].cpu_num == 0)
-@@ -402,7 +400,7 @@ static int __init ingenic_intc_of_init(struct device_node *node)
+@@ -402,14 +398,13 @@ static int __init ingenic_intc_of_init(struct device_node *node)
  	if (ret)
  		goto err_unmap_external;
  
@@ -442,6 +478,40 @@ index f38adb5a34c7b72174ecb45e22f231a75dc51235..28f7388fbf0dcc1e541b86579642a2a3
  	if (!domain) {
  		ret = -ENOMEM;
  		goto err_free_irq;
+ 	}
+ 
+ 	irq_chips->iobase = iobase_ex;
+-	irq_chips->intc_clk = clk_get(NULL, "gate_intc");
+ 	percpu_irq_init(irq_chips, 0);
+ 
+ 	return 0;
+@@ -555,12 +550,6 @@ void arch_suspend_disable_irqs(void)
+ 	/* Mask interrupts which are not wakeup src. */
+ 	writel(0xffffffff & ~intc_wakeup[0], intc_base + IMSR_OFF);
+ 	writel(0xffffffff & ~intc_wakeup[1], intc_base + PART_OFF + IMSR_OFF);
+-	if (IS_ERR(irq_chips->intc_clk)) {
+-		irq_chips->intc_clk  = clk_get(NULL, "gate_intc");
+-	}
+-	if (!IS_ERR(irq_chips->intc_clk)) {
+-		clk_prepare_enable(irq_chips->intc_clk);
+-	}
+ 
+ 	intc_saved[2] = readl(irq_chips->iobase + IMR_OFF);
+ 	intc_saved[3] = readl(irq_chips->iobase + PART_OFF + IMR_OFF);
+@@ -575,13 +564,9 @@ void arch_suspend_enable_irqs(void)
+ 	struct core_irq_chip *irq_chip = *this_cpu_ptr(g_irq_chips.percpu_irq_chip);
+ 	void __iomem *intc_base = irq_chip->iobase;
+ 	struct core_irq_chips *irq_chips = &g_irq_chips;
+-	struct clk *intc_clk = irq_chips->intc_clk;
+ 
+ 	writel(intc_saved[2], irq_chips->iobase + IMR_OFF);
+ 	writel(intc_saved[3], irq_chips->iobase + PART_OFF + IMR_OFF);
+-	if (!IS_ERR(intc_clk)) {
+-		clk_disable_unprepare(intc_clk);
+-	}
+ 
+ 	writel(0xffffffff & ~intc_saved[0], intc_base + IMCR_OFF);
+ 	writel(0xffffffff & ~intc_saved[1], intc_base + PART_OFF + IMCR_OFF);
 diff --git a/module_drivers/drivers/irqchip/irq-ingenic-cpu.c b/module_drivers/drivers/irqchip/irq-ingenic-cpu.c
 index f5ac91e9bdb39794a02e7f629c38b58942385671..52f42dcf391a7e78484d60520bc59bb316388112 100644
 --- a/module_drivers/drivers/irqchip/irq-ingenic-cpu.c
