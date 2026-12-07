@@ -2299,7 +2299,7 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..809fc42dcfc6c6e4a7c83c9cf81aba49
  	return;
  }
 diff --git a/module_drivers/drivers/pwm/pwm-ingenic-v2.c b/module_drivers/drivers/pwm/pwm-ingenic-v2.c
-index fb5c928df9e6812a6e5ec034498183a19207e3ca..c8cb8c755990bafbaa6991f5354de7d8b739b92b 100644
+index fb5c928df9e6812a6e5ec034498183a19207e3ca..ea569fb00f95ea662c03d50e97b117c42bd1c6a6 100644
 --- a/module_drivers/drivers/pwm/pwm-ingenic-v2.c
 +++ b/module_drivers/drivers/pwm/pwm-ingenic-v2.c
 @@ -50,22 +50,16 @@
@@ -2419,9 +2419,10 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..c8cb8c755990bafbaa6991f5354de7d8
 -	}
 -
 -	/*select mode */
- 	mode = ingenic_pwm->mode_sel[channel];
+-	mode = ingenic_pwm->mode_sel[channel];
 -
 -	/*set prescale*/
++	mode = READ_ONCE(ingenic_pwm->mode_sel[channel]);
  	pwm_clk_config(ingenic_pwm, channel, PRESCALE);
 -	clk_in = clk_get_rate(ingenic_pwm->clk_pwm);
 -	prescale = pwm_get_prescale(ingenic_pwm, channel);
@@ -2432,12 +2433,12 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..c8cb8c755990bafbaa6991f5354de7d8
 -
 -	pwm_freq = clk_in / tmp;
 -	do_div(clk_ns, pwm_freq);
- 
+-
 -	period = (period_ns / (unsigned int)clk_ns);
 -	printk("period=%d\n", period);
 -	//pwm_set_period_hw(ingenic_pwm, channel, period);
 -	duty = duty_ns / (unsigned int)clk_ns;
--
+ 
 -	/*set init level*/
 -	if (ingenic_pwm->init_level == PWM_INIT_HIGH) {
 -		pwm_set_init_level(ingenic_pwm, channel, 1);
@@ -2570,16 +2571,168 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..c8cb8c755990bafbaa6991f5354de7d8
  };
  
  static ssize_t pwm_show_enable(struct device *dev, struct device_attribute *attr, char *buf)
-@@ -773,7 +714,7 @@ static ssize_t pwm_show_requested_channel(struct device *dev, struct device_attr
+@@ -636,7 +577,9 @@ static ssize_t pwm_show_enable(struct device *dev, struct device_attribute *attr
+ static ssize_t pwm_store_enable(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+ {
+ 	struct ingenic_pwm_chip *ingenic_pwm = dev_get_drvdata(dev);
+-	int enable;
++	int enable, ret;
++	struct pwm_device *pwm;
++	unsigned int id = READ_ONCE(ingenic_pwm->debug_current_id);
+ 	const char *str = buf;
+ 	int ret_count = 0;
+ 
+@@ -648,11 +591,17 @@ static ssize_t pwm_store_enable(struct device *dev, struct device_attribute *att
+ 	}
+ 	enable = simple_strtoul(str, (char **)&str, 10);
+ 
+-	printk("input enable value %d,current_id %d\n", enable, ingenic_pwm->debug_current_id);
++	pwm = READ_ONCE(ingenic_pwm->debug_pwm[id]);
++	if (!pwm)
++		return -ENODEV;
++
++	printk("input enable value %d,current_id %d\n", enable, id);
+ 	if (enable) {
+-		pwm_enable(ingenic_pwm->debug_pwm[ingenic_pwm->debug_current_id]);
++		ret = pwm_enable(pwm);
++		if (ret)
++			return ret;
+ 	} else {
+-		pwm_disable(ingenic_pwm->debug_pwm[ingenic_pwm->debug_current_id]);
++		pwm_disable(pwm);
+ 	}
+ 	return count;
+ }
+@@ -673,7 +622,12 @@ static ssize_t pwm_store_config(struct device *dev, struct device_attribute *att
+ 	const char *str = buf;
+ 	unsigned int period_ns, duty_ns;
+ 	int mode = 0;
+-	int ret_count = 0;
++	int ret_count = 0, ret;
++	unsigned int id = READ_ONCE(ingenic_pwm->debug_current_id);
++	struct pwm_device *pwm = READ_ONCE(ingenic_pwm->debug_pwm[id]);
++
++	if (!pwm)
++		return -ENODEV;
+ 
+ 	while (!isxdigit(*str)) {
+ 		str++;
+@@ -682,9 +636,6 @@ static ssize_t pwm_store_config(struct device *dev, struct device_attribute *att
+ 		}
+ 	}
+ 	mode = simple_strtoul(str, (char **)&str, 10);
+-	if (DMA_MODE == mode) {
+-		ingenic_pwm->mode_sel[ingenic_pwm->debug_current_id] = DMA_MODE;
+-	}
+ 
+ 	while (!isxdigit(*str)) {
+ 		str++;
+@@ -702,8 +653,15 @@ static ssize_t pwm_store_config(struct device *dev, struct device_attribute *att
+ 	}
+ 	period_ns = simple_strtoul(str, (char **)&str, 10);
+ 
+-	printk("current_id = %d, period_ns = %d , duty_ns = %d mode = %s\n", ingenic_pwm->debug_current_id, period_ns, duty_ns, mode ? "DMA_MODE" : "COMMON_MODE");
+-	pwm_config(ingenic_pwm->debug_pwm[ingenic_pwm->debug_current_id], duty_ns, period_ns);
++	if (!period_ns || duty_ns > period_ns || period_ns > NS_IN_HZ)
++		return -EINVAL;
++	if (DMA_MODE == mode)
++		WRITE_ONCE(ingenic_pwm->mode_sel[id], DMA_MODE);
++
++	printk("current_id = %d, period_ns = %d , duty_ns = %d mode = %s\n", id, period_ns, duty_ns, mode ? "DMA_MODE" : "COMMON_MODE");
++	ret = pwm_config(pwm, duty_ns, period_ns);
++	if (ret)
++		return ret;
+ 	printk("pwm_config finish\n");
+ 
+ 	return count;
+@@ -713,56 +671,42 @@ static ssize_t pwm_show_channel(struct device *dev, struct device_attribute *att
+ {
+ 	struct ingenic_pwm_chip *ingenic_pwm = dev_get_drvdata(dev);
+ 
+-	return sprintf(buf, "channel = %x", ingenic_pwm->debug_current_id);
++	return sprintf(buf, "channel = %x", READ_ONCE(ingenic_pwm->debug_current_id));
+ 
+ }
+ 
+ static ssize_t pwm_store_channel(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+ {
+ 	struct ingenic_pwm_chip *ingenic_pwm = dev_get_drvdata(dev);
+-	const char *str = buf;
+-	int ret_count = 0;
+-	int pwm_id = 0;
+-	struct pwm_device *pwm = NULL;
++	struct pwm_chip *chip = ingenic_pwm->chip;
++	unsigned int pwm_id;
++	int ret;
+ 
+-	while (!isxdigit(*str)) {
+-		str++;
+-		if (++ret_count >= count) {
+-			return count;
+-		}
+-	}
+-	pwm_id = simple_strtoul(str, (char **)&str, 10);
+-	//find the correct PWM device from the PWM device array
+-	struct pwm_chip *chip = dev_get_drvdata(dev);
+-	pwm = &chip->pwms[pwm_id];
+-
+-	if (IS_ERR(pwm)) {
+-		printk("unable to request pwm\n");
+-		return -1;
+-	}
+-	ingenic_pwm->debug_pwm[pwm_id] = pwm;
+-	ingenic_pwm->debug_current_id = pwm_id;
+-	printk("channel = %d\n", ingenic_pwm->debug_current_id);
++	ret = kstrtouint(buf, 10, &pwm_id);
++	if (ret)
++		return ret;
++	if (pwm_id >= chip->npwm)
++		return -EINVAL;
++
++	WRITE_ONCE(ingenic_pwm->debug_pwm[pwm_id], &chip->pwms[pwm_id]);
++	WRITE_ONCE(ingenic_pwm->debug_current_id, pwm_id);
+ 	return count;
+ }
+ 
+ static ssize_t pwm_store_free(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+ {
+ 	struct ingenic_pwm_chip *ingenic_pwm = dev_get_drvdata(dev);
+-	const char *str = buf;
+-	int ret_count = 0;
+-	int pwm_id = 0;
++	unsigned int pwm_id;
++	int ret;
+ 
+-	while (!isxdigit(*str)) {
+-		str++;
+-		if (++ret_count >= count) {
+-			return count;
+-		}
+-	}
+-	pwm_id = simple_strtoul(str, (char **)&str, 10);
++	ret = kstrtouint(buf, 10, &pwm_id);
++	if (ret)
++		return ret;
++	if (pwm_id >= ingenic_pwm->chip->npwm)
++		return -EINVAL;
+ 
+-	pwm_disable(ingenic_pwm->debug_pwm[pwm_id]);
+-	ingenic_pwm->debug_pwm[pwm_id] = NULL;
++	pwm_disable(READ_ONCE(ingenic_pwm->debug_pwm[pwm_id]));
++	WRITE_ONCE(ingenic_pwm->debug_pwm[pwm_id], NULL);
+ 	return count;
+ }
+ 
+@@ -773,7 +717,7 @@ static ssize_t pwm_show_requested_channel(struct device *dev, struct device_attr
  	int ret = 0;
  
  	for (i = 0; i < INGENIC_PWM_NUM ; i++) {
 -		if (ingenic_pwm->debug_pwm[i] == &(ingenic_pwm->chip.pwms[i])) {
-+		if (ingenic_pwm->debug_pwm[i] == &(ingenic_pwm->chip->pwms[i])) {
++		if (READ_ONCE(ingenic_pwm->debug_pwm[i]) == &ingenic_pwm->chip->pwms[i]) {
  			ret += sprintf(buf + ret, "ch: %02d requested\n", i);
  		} else {
  			ret += sprintf(buf + ret, "ch: %02d unrequested\n", i);
-@@ -790,123 +731,83 @@ static struct device_attribute pwm_device_attributes[] = {
+@@ -790,123 +734,83 @@ static struct device_attribute pwm_device_attributes[] = {
  	__ATTR(channels, S_IRUGO, pwm_show_requested_channel, NULL),
  };
  
@@ -2757,7 +2910,7 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..c8cb8c755990bafbaa6991f5354de7d8
  }
  
  static const struct of_device_id ingenic_pwm_matches[] = {
-@@ -918,25 +819,6 @@ static const struct of_device_id ingenic_pwm_matches[] = {
+@@ -918,25 +822,6 @@ static const struct of_device_id ingenic_pwm_matches[] = {
  #ifdef CONFIG_PM_SLEEP
  static int ingenic_pwm_suspend(struct device *dev)
  {
