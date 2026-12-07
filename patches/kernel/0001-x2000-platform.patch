@@ -39901,10 +39901,10 @@ index 0000000000000000000000000000000000000000..c96d0acc69bf641334a9ebfdc2770b5a
 +MODULE_DESCRIPTION("ingenic adc aux sample driver");
 diff --git a/module_drivers/drivers/mfd/ingenic_adc_v13.c b/module_drivers/drivers/mfd/ingenic_adc_v13.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..dc7e7776a76b556090bd3769995587607e7bdfcf
+index 0000000000000000000000000000000000000000..9e67f514d825b194b4f1b5940c2a955f0306a534
 --- /dev/null
 +++ b/module_drivers/drivers/mfd/ingenic_adc_v13.c
-@@ -0,0 +1,538 @@
+@@ -0,0 +1,548 @@
 +/* drivers/mfd/ingenic_adc.c
 + *
 + * Copyright (C) 2012 Ingenic Semiconductor Co., Ltd.
@@ -40244,6 +40244,7 @@ index 0000000000000000000000000000000000000000..dc7e7776a76b556090bd376999558760
 +	struct ingenic_adc *adc;
 +	struct device_node *np;
 +	struct resource *mem_base;
++	resource_size_t mmio_size;
 +	const struct of_device_id *match;
 +	unsigned char clkdiv, clkdiv_us;
 +	unsigned short clkdiv_ms;
@@ -40279,18 +40280,29 @@ index 0000000000000000000000000000000000000000..dc7e7776a76b556090bd376999558760
 +		goto err_free;
 +	}
 +
-+	adc->mem = request_mem_region(mem_base->start, INGENIC_REG_ADC_STATUS, pdev->name);
-+	if (!adc->mem) {
-+		ret = -EBUSY;
-+		dev_err(&pdev->dev, "Failed to request mmio memory region\n");
-+		goto err_free;
++	mmio_size = resource_size(mem_base);
++	if (mmio_size < INGENIC_REG_ADC_RETM + sizeof(u32)) {
++		ret = -EINVAL;
++		dev_err(&pdev->dev, "SADC MMIO resource is too small\n");
++		goto err_free_adc;
 +	}
 +
-+	adc->base = ioremap(adc->mem->start, resource_size(adc->mem));
++	/* MFD children claim the AUX data registers between these regions. */
++	adc->mem = devm_request_mem_region(&pdev->dev, mem_base->start,
++					   INGENIC_REG_ADC_AUX_BASE, pdev->name);
++	if (!adc->mem ||
++	    !devm_request_mem_region(&pdev->dev, mem_base->start + INGENIC_REG_ADC_CLKDIV,
++				     mmio_size - INGENIC_REG_ADC_CLKDIV, pdev->name)) {
++		ret = -EBUSY;
++		dev_err(&pdev->dev, "Failed to reserve SADC control registers\n");
++		goto err_free_adc;
++	}
++
++	adc->base = ioremap(adc->mem->start, mmio_size);
 +	if (!adc->base) {
 +		ret = -EBUSY;
 +		dev_err(&pdev->dev, "Failed to ioremap mmio memory\n");
-+		goto err_release_mem_region;
++		goto err_free_adc;
 +	}
 +
 +	adc->clk = clk_get(&pdev->dev, "gate_sadc");
@@ -40358,11 +40370,10 @@ index 0000000000000000000000000000000000000000..dc7e7776a76b556090bd376999558760
 +err_iounmap:
 +	platform_set_drvdata(pdev, NULL);
 +	iounmap(adc->base);
-+err_release_mem_region:
-+	release_mem_region(adc->mem->start, resource_size(adc->mem));
 +err_free:
 +	kfree(adc->aux_res_ptr);
 +	kfree(adc->adc_cells);
++err_free_adc:
 +	kfree(adc);
 +	return ret;
 +}
@@ -40378,7 +40389,6 @@ index 0000000000000000000000000000000000000000..dc7e7776a76b556090bd376999558760
 +	irq_set_chained_handler(adc->irq, NULL);
 +
 +	iounmap(adc->base);
-+	release_mem_region(adc->mem->start, resource_size(adc->mem));
 +
 +	clk_put(adc->clk);
 +
