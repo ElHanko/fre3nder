@@ -46266,7 +46266,7 @@ index 0000000000000000000000000000000000000000..d80c4d7be7e6fde7883522aaa82fc431
 +obj-$(CONFIG_RTC_DRV_INGENIC)	+= rtc-ingenic.o
 diff --git a/module_drivers/drivers/rtc/rtc-ingenic.c b/module_drivers/drivers/rtc/rtc-ingenic.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..2d1cd88edb5fbd1be2f8f01d1c22a63b7cf27f73
+index 0000000000000000000000000000000000000000..36b2b88fb6731bfc25c0f1d7fa1a4bb253b34f64
 --- /dev/null
 +++ b/module_drivers/drivers/rtc/rtc-ingenic.c
 @@ -0,0 +1,679 @@
@@ -46771,6 +46771,8 @@ index 0000000000000000000000000000000000000000..2d1cd88edb5fbd1be2f8f01d1c22a63b
 +		ret = -ENOMEM;
 +		goto err_nomem;
 +	}
++	mutex_init(&rtc->mutexlock);
++	mutex_init(&rtc->mutex_wr_lock);
 +
 +	dev_match = of_match_node(ingenic_rtc_of_match, pdev->dev.of_node);
 +	rtc->priv = (struct rtc_private *)dev_match->data;
@@ -46829,8 +46831,6 @@ index 0000000000000000000000000000000000000000..2d1cd88edb5fbd1be2f8f01d1c22a63b
 +	}
 +
 +	INIT_WORK(&rtc->work, ingenic_rtc_irq_work);
-+	mutex_init(&rtc->mutexlock);
-+	mutex_init(&rtc->mutex_wr_lock);
 +
 +	ret = request_irq(rtc->irq, ingenic_rtc_interrupt,
 +	                  IRQF_TRIGGER_LOW | IRQF_SHARED,
