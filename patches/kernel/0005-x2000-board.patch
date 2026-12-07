@@ -532,7 +532,7 @@ index 5d9722ee60a73a3e6b443a0645a26137fa33a7d9..cd85bb0ca6b6a212cc5e46e09160b9aa
  #include <linux/pinctrl/consumer.h>
  
 diff --git a/module_drivers/drivers/mmc/host/sdhci-ingenic.c b/module_drivers/drivers/mmc/host/sdhci-ingenic.c
-index 0e11b25a9ba80442892fb2a8493c019225b17a1b..ef88a970425bb9e8e7b825b371647fa6991bbafa 100644
+index f68c374312d5adc75b849da1980d0769174a8402..7720ea998d011e0a021cf940ec60d7263a8b72ec 100644
 --- a/module_drivers/drivers/mmc/host/sdhci-ingenic.c
 +++ b/module_drivers/drivers/mmc/host/sdhci-ingenic.c
 @@ -7,7 +7,7 @@
@@ -544,7 +544,21 @@ index 0e11b25a9ba80442892fb2a8493c019225b17a1b..ef88a970425bb9e8e7b825b371647fa6
  #include <linux/of_address.h>
  #include <linux/pm.h>
  #include <linux/pm_runtime.h>
-@@ -653,7 +653,7 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
+@@ -130,11 +130,9 @@ static void sdhci_ingenic_set_clock(struct sdhci_host *host, unsigned int clock)
+ 	struct sdhci_ingenic *sdhci_ing = sdhci_priv(host);
+ 	unsigned int cpm_msc = sdhci_ingenic_get_cpm_msc(host);
+ 
+-	if (clock == 0) {
+-		return ;
+-	}
+-
+ 	sdhci_set_clock(host, clock);
++	if (!clock)
++		return;
+ 
+ 	if (clock > 400000) {
+ 		clk_set_parent(sdhci_ing->clk_mux, sdhci_ing->clk_mpll);
+@@ -666,7 +664,7 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
  	return 0;
  }
  
@@ -553,7 +567,7 @@ index 0e11b25a9ba80442892fb2a8493c019225b17a1b..ef88a970425bb9e8e7b825b371647fa6
  {
  	struct sdhci_host *host =  platform_get_drvdata(pdev);
  	struct sdhci_ingenic *sdhci_ing = sdhci_priv(host);
-@@ -676,10 +676,10 @@ static int sdhci_ingenic_remove(struct platform_device *pdev)
+@@ -689,10 +687,10 @@ static int sdhci_ingenic_remove(struct platform_device *pdev)
  	clk_disable_unprepare(sdhci_ing->clk_cgu);
  	/* clk_disable_unprepare(sdhci_ing->clk_gate); */
  
