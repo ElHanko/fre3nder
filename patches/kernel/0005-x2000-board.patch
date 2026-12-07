@@ -444,7 +444,7 @@ index 91cf5e3cd4d261e56fd556be6acad426802094de..3382fc2d49ecd21c455550df3fe0a966
  			cpu_ost_map[index / 2].dev_base = (unsigned int)core_iobase + pv;
  			if (cpu_ost_map[index / 2].cpu_num == 0)
 diff --git a/module_drivers/drivers/dma/ingenic/ingenic_dma.c b/module_drivers/drivers/dma/ingenic/ingenic_dma.c
-index 67d289dd6588ac3117bc9e26a3f42957346e44e7..818df2748e44655e693020bc12e8365b9d2e0de7 100644
+index 67d289dd6588ac3117bc9e26a3f42957346e44e7..8894f9b517a1eeb03c9cc48daa2cf07da1003576 100644
 --- a/module_drivers/drivers/dma/ingenic/ingenic_dma.c
 +++ b/module_drivers/drivers/dma/ingenic/ingenic_dma.c
 @@ -45,7 +45,7 @@
@@ -500,6 +500,173 @@ index 67d289dd6588ac3117bc9e26a3f42957346e44e7..818df2748e44655e693020bc12e8365b
  		WARN_ON_ONCE((!dmac->fake_cyclic));
  		sdesc->status = STAT_RUNNING;
  		sdesc->curr_desc++;
+@@ -797,12 +798,20 @@ static dma_addr_t jzdma_get_current_trans_addr(struct dma_chan *chan,
+ }
+ #endif
+ 
++static void ingenic_dma_retire_active(struct ingenic_dma_chan *dmac)
++{
++	vchan_terminate_vdesc(&dmac->sdesc->vd);
++	dmac->sdesc = NULL;
++	complete_all(&dmac->completion);
++}
++
+ static int ingenic_dma_terminate_all(struct dma_chan *chan)
+ {
+ 	struct ingenic_dma_chan *dmac = to_ingenic_dma_chan(chan);
+ 	unsigned long flags;
+ 	int ret = 0;
+ 	LIST_HEAD(head);
++	LIST_HEAD(terminated);
+ 
+ 	spin_lock_irqsave(&dmac->vc.lock, flags);
+ #ifdef AIC_USES_PDMA
+@@ -821,18 +830,9 @@ static int ingenic_dma_terminate_all(struct dma_chan *chan)
+ 				dmac->sdesc->status = STAT_STOPPED;
+ 				writel(0, dmac->iomem + CH_DCS);
+ 			}
+-			ingenic_dma_free_swdesc(&dmac->sdesc->vd);
+-			dmac->sdesc = NULL;
++			ingenic_dma_retire_active(dmac);
+ 		}
+-
+-		//      printk("%s[%d]: pdma%d\n",__func__,__LINE__,dmac->slave_id);
+-		vchan_get_all_descriptors(&dmac->vc, &head);
+-
+-		spin_unlock_irqrestore(&dmac->vc.lock, flags);
+-
+-		vchan_dma_desc_free_list(&dmac->vc, &head);
+-
+-		return ret;
++		goto collect_descriptors;
+ 	}
+ #endif
+ 	if (dmac->sdesc) {  /*DMA transfer is running*/
+@@ -840,6 +840,7 @@ static int ingenic_dma_terminate_all(struct dma_chan *chan)
+ 		ret = -EBUSY;
+ 		if (dmac->sdesc->status != STAT_STOPPED) {
+ 			dmac->sdesc->status = STAT_STOPPED;
++			dmac->vc.cyclic = NULL;
+ 			reinit_completion(&dmac->completion);
+ 
+ 			for (i = 0; i < dmac->sdesc->nb_desc; i++) {
+@@ -861,23 +862,26 @@ static int ingenic_dma_terminate_all(struct dma_chan *chan)
+ 				if (dmac->sdesc->cyclic) {
+ 					/* direct disable dma transfer. */
+ 					writel(0, dmac->iomem + CH_DCS);
+-					ingenic_dma_free_swdesc(&dmac->sdesc->vd);
+-					dmac->sdesc = NULL;
++					ingenic_dma_retire_active(dmac);
++					ret = 0;
+ 				}
+ 			}
+ 		} else if (readl(dmac->iomem + CH_DRT) != INGENIC_DMA_REQ_AUTO_TX) {
+ 			writel(0, dmac->iomem + CH_DCS);
+-			ingenic_dma_free_swdesc(&dmac->sdesc->vd);
+-			dmac->sdesc->status = STAT_STOPPED;
+-			dmac->sdesc = NULL;
+-			complete(&dmac->completion);
++			ingenic_dma_retire_active(dmac);
+ 			ret = 0; /*DMA transfer force stop !!!!!*/
+ 		}
+ 	} else {    /*DMA transfer already stoped*/
+ 		writel(0, dmac->iomem + CH_DCS);
+ 	}
+ 
++#ifdef AIC_USES_PDMA
++collect_descriptors:
++#endif
++	/* Keep retired cyclic descriptors until their callbacks have finished. */
++	list_splice_init(&dmac->vc.desc_terminated, &terminated);
+ 	vchan_get_all_descriptors(&dmac->vc, &head);
++	list_splice_init(&terminated, &dmac->vc.desc_terminated);
+ 
+ 	spin_unlock_irqrestore(&dmac->vc.lock, flags);
+ 
+@@ -886,14 +890,19 @@ static int ingenic_dma_terminate_all(struct dma_chan *chan)
+ 	return ret;
+ }
+ 
+-static int ingenic_dma_wait_terminate_complete(struct dma_chan *chan)
++static void ingenic_dma_synchronize(struct dma_chan *chan)
+ {
+ 	struct ingenic_dma_chan *dmac = to_ingenic_dma_chan(chan);
++	unsigned long flags;
++	bool stopping;
++
++	spin_lock_irqsave(&dmac->vc.lock, flags);
++	stopping = dmac->sdesc && dmac->sdesc->status == STAT_STOPPED;
++	spin_unlock_irqrestore(&dmac->vc.lock, flags);
+ 
+-	if (dmac->sdesc) {
++	if (stopping)
+ 		wait_for_completion(&dmac->completion);
+-	}
+-	return 0;
++	vchan_synchronize(&dmac->vc);
+ }
+ 
+ static int ingenic_dma_config(struct dma_chan *chan, struct dma_slave_config *config)
+@@ -973,9 +982,7 @@ static void pdma_handle_chan_irq(struct ingenic_dma_engine *ingenic_dma, int ch_
+ 	if (sdesc) {
+ 		if (sdesc->status == STAT_STOPPED) {
+ 			dma_cookie_complete(&sdesc->vd.tx);
+-			dmac->sdesc = NULL;
+-			ingenic_dma_free_swdesc(&sdesc->vd);
+-			complete(&dmac->completion);
++			ingenic_dma_retire_active(dmac);
+ 		} else if (dmac->fake_cyclic && sdesc->cyclic) {
+ 			vchan_cyclic_callback(&sdesc->vd);
+ 		} else {
+@@ -1035,12 +1042,11 @@ static irqreturn_t pdmad_int_handler(int irq, void *dev)
+ 		if (!(pending & (1 << i))) {
+ 			continue;
+ 		}
++		spin_lock(&dmac->vc.lock);
+ 		sdesc = dmac->sdesc;
+-		if (sdesc && sdesc->cyclic) {
+-			spin_lock(&dmac->vc.lock);
++		if (sdesc && sdesc->cyclic && sdesc->status != STAT_STOPPED)
+ 			vchan_cyclic_callback(&sdesc->vd);
+-			spin_unlock(&dmac->vc.lock);
+-		}
++		spin_unlock(&dmac->vc.lock);
+ 	}
+ 	return IRQ_HANDLED;
+ 
+@@ -1067,18 +1073,21 @@ static int ingenic_dma_alloc_chan_resources(struct dma_chan *chan)
+ static void ingenic_dma_free_chan_resources(struct dma_chan *chan)
+ {
+ 	struct ingenic_dma_chan *dmac = to_ingenic_dma_chan(chan);
++	struct dma_pool *pool;
+ 	unsigned long flags;
+ 
+ 	ingenic_dma_terminate_all(chan);
+-
+-	ingenic_dma_wait_terminate_complete(chan);
+-	dma_pool_destroy(dmac->hdesc_pool);
++	ingenic_dma_synchronize(chan);
++	vchan_free_chan_resources(&dmac->vc);
+ 
+ 	spin_lock_irqsave(&dmac->hdesc_lock, flags);
++	pool = dmac->hdesc_pool;
+ 	dmac->hdesc_pool = NULL;
+ 	dmac->hdesc_max = 0;
+ 	dmac->hdesc_num = 0;
+ 	spin_unlock_irqrestore(&dmac->hdesc_lock, flags);
++
++	dma_pool_destroy(pool);
+ }
+ 
+ static bool ingenic_dma_filter_fn(struct dma_chan *chan, void *param)
+@@ -1215,6 +1224,7 @@ static int __init ingenic_dma_probe(struct platform_device *pdev)
+ 	dma->dma_device.device_prep_dma_memcpy = ingenic_dma_prep_dma_memcpy;
+ 	dma->dma_device.device_config = ingenic_dma_config;
+ 	dma->dma_device.device_terminate_all = ingenic_dma_terminate_all;
++	dma->dma_device.device_synchronize = ingenic_dma_synchronize;
+ 	dma->dma_device.device_issue_pending = ingenic_dma_issue_pending;
+ 	dma->dma_device.copy_align = DMAENGINE_ALIGN_4_BYTES;
+ 	dma->dma_device.src_addr_widths = BIT(DMA_SLAVE_BUSWIDTH_1_BYTE) | BIT(DMA_SLAVE_BUSWIDTH_2_BYTES)
 diff --git a/module_drivers/drivers/i2c/busses/i2c-ingenic.c b/module_drivers/drivers/i2c/busses/i2c-ingenic.c
 index 567b9e48140cecfaeaab011c8730b2473b383353..7d02d851989f94c1157d75eb6b1879b28ce8ea91 100644
 --- a/module_drivers/drivers/i2c/busses/i2c-ingenic.c
