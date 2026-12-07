@@ -2622,7 +2622,7 @@ index 5d9722ee60a73a3e6b443a0645a26137fa33a7d9..96501c8e437b457b9bba9b0d0d140134
  }
  late_initcall(ender3_v3_ke_wifi_manual_insert);
 diff --git a/module_drivers/drivers/mmc/host/sdhci-ingenic.c b/module_drivers/drivers/mmc/host/sdhci-ingenic.c
-index f68c374312d5adc75b849da1980d0769174a8402..aa23d50aedf79d460766be81b1d1deb701571613 100644
+index f68c374312d5adc75b849da1980d0769174a8402..ef974e04e51816b26a523e54dd7641b4e05420d9 100644
 --- a/module_drivers/drivers/mmc/host/sdhci-ingenic.c
 +++ b/module_drivers/drivers/mmc/host/sdhci-ingenic.c
 @@ -6,8 +6,9 @@
@@ -2841,7 +2841,22 @@ index f68c374312d5adc75b849da1980d0769174a8402..aa23d50aedf79d460766be81b1d1deb7
  
  	/* assuming internal card detect that will be configured by pinctrl */
  	pdata->cd_type = SDHCI_INGENIC_CD_INTERNAL;
-@@ -504,17 +516,22 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
+@@ -462,6 +474,14 @@ static int sdhci_ingenic_parse_dt(struct device *dev,
+ }
+ #endif
+ 
++static void sdhci_ingenic_remove_host(struct sdhci_host *host)
++{
++	bool dead = sdhci_readl(host, SDHCI_INT_STATUS) == U32_MAX;
++
++	/* Keep the live host on the core's drain and reset path. */
++	sdhci_remove_host(host, dead);
++}
++
+ static int sdhci_ingenic_probe(struct platform_device *pdev)
+ {
+ 	struct sdhci_ingenic_pdata *pdata;
+@@ -504,17 +524,22 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
  		memcpy(pdata, pdev->dev.platform_data, sizeof(*pdata));
  	}
  
@@ -2867,7 +2882,7 @@ index f68c374312d5adc75b849da1980d0769174a8402..aa23d50aedf79d460766be81b1d1deb7
  		dev_err(&pdev->dev, "Failed to Get PWC MSC clk!\n");
  		return PTR_ERR(sdhci_ing->clk_gate);
  	}
-@@ -537,7 +554,12 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
+@@ -537,7 +562,12 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
  				     "Failed to get mpll clock\n");
  #endif
  
@@ -2881,7 +2896,7 @@ index f68c374312d5adc75b849da1980d0769174a8402..aa23d50aedf79d460766be81b1d1deb7
  
  	sdhci_ing->host = host;
  	sdhci_ing->dev  = &pdev->dev;
-@@ -556,18 +578,14 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
+@@ -556,18 +586,14 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
  		}
  	}
  
@@ -2902,7 +2917,7 @@ index f68c374312d5adc75b849da1980d0769174a8402..aa23d50aedf79d460766be81b1d1deb7
  
  	host->hw_name = "ingenic-sdhci";
  	host->ops = &sdhci_ingenic_ops;
-@@ -628,35 +646,38 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
+@@ -628,35 +654,38 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
  		host->mmc->caps2 |= pdata->host_caps2;
  	}
  
@@ -2942,7 +2957,7 @@ index f68c374312d5adc75b849da1980d0769174a8402..aa23d50aedf79d460766be81b1d1deb7
 +			mutex_lock(&manual_lock);
 +			list_del_init(&sdhci_ing->list);
 +			mutex_unlock(&manual_lock);
-+			sdhci_remove_host(host, 1);
++			sdhci_ingenic_remove_host(host);
 +			return dev_err_probe(dev, ret, "WLAN setup failed\n");
 +		}
  	}
@@ -2962,7 +2977,7 @@ index f68c374312d5adc75b849da1980d0769174a8402..aa23d50aedf79d460766be81b1d1deb7
  	if (pdata->cd_type != SDHCI_INGENIC_CD_INTERNAL) {
  		clk_disable_unprepare(sdhci_ing->clk_cgu);
  		/* clk_disable_unprepare(sdhci_ing->clk_gate); */
-@@ -666,33 +687,35 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
+@@ -666,33 +695,35 @@ static int sdhci_ingenic_probe(struct platform_device *pdev)
  	return 0;
  }
  
@@ -2991,7 +3006,8 @@ index f68c374312d5adc75b849da1980d0769174a8402..aa23d50aedf79d460766be81b1d1deb7
  		clk_prepare_enable(sdhci_ing->clk_cgu);
 -	}
  #endif
- 	sdhci_remove_host(host, 1);
+-	sdhci_remove_host(host, 1);
++	sdhci_ingenic_remove_host(host);
  
 +	if (sdhci_ing->wlan_reg_on)
 +		gpiod_set_raw_value_cansleep(sdhci_ing->wlan_reg_on, 0);
