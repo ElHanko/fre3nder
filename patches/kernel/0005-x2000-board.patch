@@ -4653,24 +4653,296 @@ index c36b9809819b5e909b26dfbd4704bbb323238c48..950476dc91d66e071fd0497b46f54ad8
  
  static const struct of_device_id panel_of_match[] = {
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
-index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..5fea1aa6d662ed97074e7304429c98a49f85d287 100644
+index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..16fabaef78202b6ac8564b619dfd8a1cbeeb778d 100644
 --- a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
-@@ -1493,7 +1493,7 @@ static int ingenicfb_probe(struct platform_device *pdev)
+@@ -76,7 +76,7 @@ struct platform_device *fbdev_pdev = NULL;
+ static int showFPS = 0;
+ 
+ static bool panel_mipi_init_ok = false;
+-static struct ingenicfb_device *fbdev;
++static DEFINE_MUTEX(ingenicfb_registration_lock);
+ 
+ #ifdef CONFIG_FB_VSYNC_SKIP_DISABLE
+ 	static unsigned int old_desc_addr = 0;
+@@ -1213,6 +1213,7 @@ early_param("rot_angle", fbdev_rotate_setup); //get nv.rot_angle from kernel cmd
+ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *panel)
+ {
+ 	struct fb_info *fb;
++	struct ingenicfb_device *fbdev;
+ 	struct dpu_ctrl *dctrl;
+ 	int ret = 0;
+ 	int i = 0;
+@@ -1284,14 +1285,15 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+ 
+ 	match = of_match_node(ingenicfb_of_match, pdev->dev.of_node);
+ 	if (!match) {
+-		return -ENODEV;
++		ret = -ENODEV;
++		goto err_release_fb;
+ 	}
+ 	fbdev->panel = panel;
+ 
+ 	for (i = 0; i < panel->num_modes; i++) {
+ 		ret = refresh_pixclock_auto_adapt(fb, &panel->modes[i]);
+ 		if (ret) {
+-			goto err_calc_pixclk;
++			goto err_release_fb;
+ 		}
+ 		fbdev->video_mode[i] = &panel->modes[i];
+ 		fbdev->video_modes_num ++;
+@@ -1323,24 +1325,28 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+ 		rot_ctrl_init(dctrl, fbdev->rot_angle);
+ 	}
+ #endif
++	mutex_init(&fbdev->lock);
++	init_waitqueue_head(&fbdev->vsync_wq);
++	vsync_skip_set(fbdev, CONFIG_FB_VSYNC_SKIP);
++
+ 	ret = dpu_ctrl_init(dctrl, panel);
+-	if (ret) {
+-		goto err_dctrl_init;
+-	}
+-	panel_mipi_init_ok = true;
++	if (ret)
++		goto err_release_fb;
+ 
+ 	if (dctrl->support_comp) {
+ 		// composer master
+ 		fbdev->comp_master = hw_composer_init(dctrl);
+ 		if (IS_ERR_OR_NULL(fbdev->comp_master)) {
+-			goto err_comp_init;
++			ret = fbdev->comp_master ? PTR_ERR(fbdev->comp_master) : -ENOMEM;
++			goto err_dpu;
+ 		}
+ 
+ 		// one composer instance for fbdev.
+ 		// using by ioctl procedure.
+ 		fbdev->comp_ctx = hw_composer_create(fbdev);
+ 		if (IS_ERR_OR_NULL(fbdev->comp_ctx)) {
+-			goto err_comp_ctx;
++			ret = fbdev->comp_ctx ? PTR_ERR(fbdev->comp_ctx) : -ENOMEM;
++			goto err_comp_master;
+ 		}
+ 	}
+ 
+@@ -1357,11 +1363,9 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+ 
+ 	ret = ingenicfb_check_var(&fb->var, fb);
+ 	if (ret) {
+-		goto err_check_var;
++		goto err_comp_ctx;
+ 	}
+ 
+-	vsync_skip_set(fbdev, CONFIG_FB_VSYNC_SKIP);
+-	init_waitqueue_head(&fbdev->vsync_wq);
+ 
+ 	fbdev->open_cnt = 0;
+ 	fbdev->is_lcd_en = 0;
+@@ -1373,7 +1377,7 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+ 		ret = ingenicfb_alloc_vidmem(fbdev, fb->var.xres, fb->var.yres, fb->var.bits_per_pixel);
+ 		if (ret) {
+ 			dev_err(&pdev->dev, "Failed to allocate video memory\n");
+-			goto err_alloc_vidmem;
++			goto err_comp_ctx;
+ 		}
+ 
+ 		fb->fix = ingenicfb_fix;
+@@ -1383,13 +1387,6 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+ 		fb->screen_size = fb->fix.line_length * fb->var.yres;
+ 		fb->screen_base = fbdev->vidmem[0];
+ 		fb->pseudo_palette = fbdev->pseudo_palette;
+-
+-		ret = register_framebuffer(fb);
+-		if (ret) {
+-			dev_err(&pdev->dev, "Failed to register framebuffer: %d\n",
+-			        ret);
+-			goto err_register_framebuffer;
+-		}
+ 	}
+ 
+ 	/*1. Common setup. */
+@@ -1410,8 +1407,6 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+ 
+ 		dpu_ctrl_rdma_start(dctrl);
+ 
+-		pan_init_logo(fbdev->fb);
+-
+ 		dctrl->work_in_rdma = true;
+ 	} else {
+ 		dctrl->work_in_rdma = false;
+@@ -1421,8 +1416,8 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+ 		/*2. compfb init and export.*/
+ 		fbdev->compfb = hw_compfb_init(fbdev);
+ 		if (IS_ERR_OR_NULL(fbdev->compfb)) {
+-			dev_err(&pdev->dev, "Failed to init compfb!\n");
+-			goto err_compfb_init;
++			ret = fbdev->compfb ? PTR_ERR(fbdev->compfb) : -ENOMEM;
++			goto err_dpu_vidmem;
+ 		}
+ 
+ 		/*3. export composer.*/
+@@ -1430,6 +1425,17 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+ 		fbdev->compfb->dev = &pdev->dev;
+ 		fbdev->compfb->panel = panel;
+ 	}
++	if (!fbdev->disable_rdma_fb) {
++		ret = register_framebuffer(fb);
++		if (ret) {
++			/* fbcon's final registration step can fail after publication. */
++			if (refcount_read(&fb->count))
++				unregister_framebuffer(fb);
++			goto err_compfb;
++		}
++		pan_init_logo(fb);
++	}
++
+ #ifdef CONFIG_HW_COMPOSER_V4L2_M2M
+ 	{
+ 		fbdev->comp_v4l2 = hw_comp_v4l2_init(&pdev->dev);
+@@ -1442,83 +1448,101 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+ 		dev_err(fbdev->dev, "failed to init sysfs!\n");
+ 	}
+ #endif
++	panel_mipi_init_ok = true;
  	return 0;
+ 
+-err_compfb_init:
+-err_register_framebuffer:
+-err_alloc_vidmem:
+-err_check_var:
+-err_comp_ctx:
++err_compfb:
++	hw_compfb_exit(fbdev->compfb);
++err_dpu_vidmem:
++	dpu_ctrl_exit(dctrl);
++	ingenicfb_release_vidmem(fbdev);
+ 	if (dctrl->support_comp) {
++		hw_composer_destroy(fbdev->comp_ctx);
+ 		hw_composer_exit(fbdev->comp_master);
+ 	}
+-err_comp_init:
++	goto err_release_fb;
++
++err_comp_ctx:
++	if (dctrl->support_comp)
++		hw_composer_destroy(fbdev->comp_ctx);
++err_comp_master:
++	if (dctrl->support_comp)
++		hw_composer_exit(fbdev->comp_master);
++err_dpu:
+ 	dpu_ctrl_exit(dctrl);
+-err_dctrl_init:
+-	fb_delete_videomode(panel->modes, &fb->modelist);
++err_release_fb:
+ 	fb_destroy_modelist(&fb->modelist);
+-err_calc_pixclk:
+ 	framebuffer_release(fb);
+-	return ret;
++	return dev_err_probe(&pdev->dev, ret, "framebuffer initialization failed\n");
+ }
+ 
+ int ingenicfb_register_panel(struct lcd_panel *panel)
+ {
+-	WARN_ON(fbdev_panel != NULL);
++	int ret = 0;
+ 
+-	if (fbdev_pdev != NULL) {
+-		if (panel_mipi_init_ok == false) {
+-			return ingenicfb_do_probe(fbdev_pdev, panel);
+-		} else {
+-			return -EBUSY;
+-		}
++	mutex_lock(&ingenicfb_registration_lock);
++	if (panel_mipi_init_ok || fbdev_panel) {
++		ret = -EBUSY;
++	} else {
++		if (fbdev_pdev)
++			ret = ingenicfb_do_probe(fbdev_pdev, panel);
++		if (!ret)
++			fbdev_panel = panel;
+ 	}
+-
+-	fbdev_panel = panel;
+-
+-	return 0;
++	mutex_unlock(&ingenicfb_registration_lock);
++	return ret;
+ }
+ EXPORT_SYMBOL_GPL(ingenicfb_register_panel);
+ 
+ static int ingenicfb_probe(struct platform_device *pdev)
+ {
+-	WARN_ON(fbdev_pdev != NULL);
+-
+-	fbdev_pdev = pdev;
++	int ret = 0;
+ 
+-	if (fbdev_panel != NULL) {
+-		return ingenicfb_do_probe(fbdev_pdev, fbdev_panel);
++	mutex_lock(&ingenicfb_registration_lock);
++	if (fbdev_pdev) {
++		ret = -EBUSY;
++	} else {
++		if (fbdev_panel)
++			ret = ingenicfb_do_probe(pdev, fbdev_panel);
++		if (!ret)
++			fbdev_pdev = pdev;
+ 	}
+-
+-	return 0;
++	mutex_unlock(&ingenicfb_registration_lock);
++	return ret;
  }
  
 -static int ingenicfb_remove(struct platform_device *pdev)
 +static void ingenicfb_remove(struct platform_device *pdev)
  {
- 	struct ingenicfb_device *fbdev = platform_get_drvdata(pdev);
+-	struct ingenicfb_device *fbdev = platform_get_drvdata(pdev);
++	struct ingenicfb_device *fbdev;
  
-@@ -1518,7 +1518,7 @@ static int ingenicfb_remove(struct platform_device *pdev)
+-	// TODO:
+-	// release comp_ctx, compfb, comp_v4l2.
++	mutex_lock(&ingenicfb_registration_lock);
++	fbdev_pdev = NULL;
++	panel_mipi_init_ok = false;
++	fbdev = platform_get_drvdata(pdev);
++	if (!fbdev)
++		goto out;
+ 
+-	hw_compfb_exit(fbdev->compfb);
++#ifdef CONFIG_SYSFS
++	dpu_sysfs_exit(&fbdev->sysfs);
++#endif
++	if (!fbdev->disable_rdma_fb)
++		unregister_framebuffer(fbdev->fb);
+ #ifdef CONFIG_HW_COMPOSER_V4L2_M2M
+-	hw_comp_v4l2_exit(fbdev->comp_v4l2);
++	if (fbdev->comp_v4l2)
++		hw_comp_v4l2_exit(fbdev->comp_v4l2);
+ #endif
+-	hw_composer_destroy(fbdev->comp_ctx);
+-	hw_composer_exit(fbdev->comp_master);
+ 
+ 	dpu_ctrl_exit(&fbdev->dctrl);
++	hw_compfb_exit(fbdev->compfb);
++	if (fbdev->dctrl.support_comp) {
++		hw_composer_destroy(fbdev->comp_ctx);
++		hw_composer_exit(fbdev->comp_master);
++	}
+ 
+-	platform_set_drvdata(pdev, NULL);
+-
+-#ifdef CONFIG_SYSFS
+-	dpu_sysfs_exit(&fbdev->sysfs);
+-#endif
+-	unregister_framebuffer(fbdev->fb);
  	ingenicfb_release_vidmem(fbdev);
  	framebuffer_release(fbdev->fb);
- 
+-
 -	return 0;
-+	return;
++out:
++	mutex_unlock(&ingenicfb_registration_lock);
  }
  
  static void ingenicfb_shutdown(struct platform_device *pdev)

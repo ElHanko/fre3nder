@@ -60705,10 +60705,10 @@ index 0000000000000000000000000000000000000000..ab5f0f3db5814b3b1d7e092fb1f4ddb6
 +MODULE_LICENSE("GPL");
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..cfdee7c36b0ce7fad8d8ad0965aee1a2d05833c3
+index 0000000000000000000000000000000000000000..5df10ec4a55ac08fded647464cae39356b73345b
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c
-@@ -0,0 +1,1166 @@
+@@ -0,0 +1,1164 @@
 +#ifdef CONFIG_SYSFS
 +
 +#include <linux/device.h>
@@ -61770,10 +61770,6 @@ index 0000000000000000000000000000000000000000..cfdee7c36b0ce7fad8d8ad0965aee1a2
 +	struct hw_compfb_device *compfb = sysfs->compfb;
 +	int ret = 0;
 +
-+	if (dctrl->support_comp) {
-+		hw_compfb_unexport(compfb);
-+	}
-+
 +	device_remove_file(dctrl->dev, &dev_attr_rdma_destroy);
 +#ifdef CONFIG_SOC_X2600
 +	device_remove_file(dctrl->dev, &dev_attr_rot_angle);
@@ -61790,6 +61786,8 @@ index 0000000000000000000000000000000000000000..cfdee7c36b0ce7fad8d8ad0965aee1a2
 +#ifdef CONFIG_FB_INGENIC_DUMP
 +	sysfs_remove_group(&dctrl->dev->kobj, &lcd_debug_attr_group);
 +#endif
++	if (dctrl->support_comp)
++		hw_compfb_unexport(compfb);
 +	return ret;
 +}
 +
