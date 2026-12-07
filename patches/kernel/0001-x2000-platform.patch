@@ -60788,10 +60788,10 @@ index 0000000000000000000000000000000000000000..ab5f0f3db5814b3b1d7e092fb1f4ddb6
 +MODULE_LICENSE("GPL");
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..2baef680f16f8c9bdf0a8f912c6dd546f9cf5521
+index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc1619f45e46
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c
-@@ -0,0 +1,1181 @@
+@@ -0,0 +1,1185 @@
 +#ifdef CONFIG_SYSFS
 +
 +#include <linux/device.h>
@@ -61564,8 +61564,12 @@ index 0000000000000000000000000000000000000000..2baef680f16f8c9bdf0a8f912c6dd546
 +		return ret;
 +
 +	ret = dpu_ctrl_try_rdma_release(dctrl);
-+	if (!ret)
++	if (!ret) {
++		mutex_lock(&fbdev->fb->mm_lock);
++		fbdev->fb->fix.smem_len = 0;
++		mutex_unlock(&fbdev->fb->mm_lock);
 +		ingenicfb_release_vidmem(fbdev);
++	}
 +	mutex_unlock(&dctrl->power_lock);
 +	if (ret)
 +		return ret;
