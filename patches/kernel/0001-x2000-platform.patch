@@ -41448,10 +41448,10 @@ index 0000000000000000000000000000000000000000..a000a0ca07d426050d3c0f17e77c93ca
 +EXPORT_SYMBOL(ingenic_bcmdhd_wlan_power_onoff);
 diff --git a/module_drivers/drivers/mmc/host/sdhci-ingenic.c b/module_drivers/drivers/mmc/host/sdhci-ingenic.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..e7b7c4685ac959cfa07adcac04087d60ee36dbef
+index 0000000000000000000000000000000000000000..7791aa6f3d3ef42cc7c67409229d64fab22a2a7c
 --- /dev/null
 +++ b/module_drivers/drivers/mmc/host/sdhci-ingenic.c
-@@ -0,0 +1,743 @@
+@@ -0,0 +1,756 @@
 +#include <linux/delay.h>
 +#include <linux/dma-mapping.h>
 +#include <linux/platform_device.h>
@@ -41580,15 +41580,12 @@ index 0000000000000000000000000000000000000000..e7b7c4685ac959cfa07adcac04087d60
 +#ifndef CONFIG_FPGA_TEST
 +	struct sdhci_ingenic *sdhci_ing = sdhci_priv(host);
 +	unsigned int cpm_msc = sdhci_ingenic_get_cpm_msc(host);
-+	char clkname[16];
 +
 +	if (clock == 0) {
 +		return ;
 +	}
 +
 +	sdhci_set_clock(host, clock);
-+	sprintf(clkname, "mux_msc%d", sdhci_ing->pdev->id);
-+	sdhci_ing->clk_mux = clk_get(NULL, clkname);
 +
 +	if (clock > 400000) {
 +		clk_set_parent(sdhci_ing->clk_mux, sdhci_ing->clk_mpll);
@@ -41964,8 +41961,24 @@ index 0000000000000000000000000000000000000000..e7b7c4685ac959cfa07adcac04087d60
 +		dev_err(&pdev->dev, "Failed to Get PWC MSC clk!\n");
 +		return PTR_ERR(sdhci_ing->clk_gate);
 +	}
-+	sdhci_ing->clk_ext = clk_get(NULL, "ext");
-+	sdhci_ing->clk_mpll = clk_get(NULL, "mpll");
++
++#ifndef CONFIG_FPGA_TEST
++	sprintf(clkname, "mux_msc%d", pdev->id);
++	sdhci_ing->clk_mux = devm_clk_get(dev, clkname);
++	if (IS_ERR(sdhci_ing->clk_mux))
++		return dev_err_probe(dev, PTR_ERR(sdhci_ing->clk_mux),
++				     "Failed to get %s clock\n", clkname);
++
++	sdhci_ing->clk_ext = devm_clk_get(dev, "ext");
++	if (IS_ERR(sdhci_ing->clk_ext))
++		return dev_err_probe(dev, PTR_ERR(sdhci_ing->clk_ext),
++				     "Failed to get ext clock\n");
++
++	sdhci_ing->clk_mpll = devm_clk_get(dev, "mpll");
++	if (IS_ERR(sdhci_ing->clk_mpll))
++		return dev_err_probe(dev, PTR_ERR(sdhci_ing->clk_mpll),
++				     "Failed to get mpll clock\n");
++#endif
 +
 +	ingenic_mmc_clk_onoff(sdhci_ing, 1);
 +
