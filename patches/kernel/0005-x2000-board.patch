@@ -5734,9 +5734,24 @@ zL?WubdSGp*PQkVQwmIyjB}&$wrq1&YjJtTXfkpvy?bI<zu~8~jIE30Lr#2LDh#b-X
 Y2W{o?gE<o+2><{907*qoM6N<$g0cgX%>V!Z
 
 diff --git a/module_drivers/drivers/watchdog/ingenic_wdt.c b/module_drivers/drivers/watchdog/ingenic_wdt.c
-index 0897014652c7cfbde51c2db2bb9bfe83bacf8b11..4f708a132bba24c9f1db66ff23d50ce7c1203315 100644
+index 0897014652c7cfbde51c2db2bb9bfe83bacf8b11..cd99713ddbc2fc417dcdad8d333361852a6be339 100644
 --- a/module_drivers/drivers/watchdog/ingenic_wdt.c
 +++ b/module_drivers/drivers/watchdog/ingenic_wdt.c
+@@ -90,10 +90,10 @@ static irqreturn_t ingenic_wdt_interrupt(int irq, void *dev_id)
+ 
+ 	struct ingenic_wdt_drvdata *drvdata = (struct ingenic_wdt_drvdata *)(dev_id);
+ #if 1
+-	if (readl(drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_RD) & INGENIC_WDT_TIMER_FLAG) {
+-		writel(INGENIC_WDT_TIMER_FLAG, drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
+-		writel(readl(drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL) | INGENIC_WDT_CLOCK_CLRZ, drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL);
+-	}
++	if (!(readl(drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_RD) & INGENIC_WDT_TIMER_FLAG))
++		return IRQ_NONE;
++	writel(INGENIC_WDT_TIMER_FLAG, drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
++	writel(readl(drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL) | INGENIC_WDT_CLOCK_CLRZ, drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL);
+ #else
+ 	printk("%s:%d ---------------enter interrupt ok ---------------\n", __func__, __LINE__);
+ #endif
 @@ -199,7 +199,7 @@ static const struct of_device_id ingenic_wdt_of_matches[] = {
  	{ .compatible = "ingenic,watchdog", .data = NULL },
  	{},
@@ -5746,7 +5761,52 @@ index 0897014652c7cfbde51c2db2bb9bfe83bacf8b11..4f708a132bba24c9f1db66ff23d50ce7
  
  #ifdef CONFIG_PM_SLEEP
  static int ingenic_wdt_suspend(struct device *dev)
-@@ -328,7 +328,7 @@ static int ingenic_wdt_probe(struct platform_device *pdev)
+@@ -286,6 +286,16 @@ static int ingenic_wdt_probe(struct platform_device *pdev)
+ 	clk_prepare_enable(drvdata->wdt_clk);
+ 	clk_prepare_enable(drvdata->tcu_clk);
+ 
++	/* The watchdog shares the TCU interrupt. Mask its bit until an action exists. */
++	writel(INGENIC_WDT_TIMER_MASK, drvdata->base + INGENIC_REG_WDT_TIMER_MASK_SET);
++	writel(INGENIC_WDT_TIMER_FLAG, drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
++#if IRQ_SWITCH
++	ret = devm_request_irq(&pdev->dev, drvdata->irq, ingenic_wdt_interrupt,
++			       IRQF_SHARED | IRQF_TRIGGER_LOW, "watchdog-int", drvdata);
++	if (ret)
++		goto err_disable_clk;
++#endif
++
+ 	ret = watchdog_register_device(&drvdata->wdt);
+ 	if (ret < 0) {
+ 		goto err_disable_clk;
+@@ -300,25 +310,14 @@ static int ingenic_wdt_probe(struct platform_device *pdev)
+ 	}
+ #endif
+ 
+-	writel(INGENIC_WDT_TIMER_MASK, drvdata->base + INGENIC_REG_WDT_TIMER_MASK_CLR);
+-	writel(INGENIC_WDT_TIMER_FLAG, drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
+ #if IRQ_SWITCH
+-	ret = request_irq(drvdata->irq, ingenic_wdt_interrupt,
+-	                  IRQF_SHARED | IRQF_TRIGGER_LOW, "watchdog-int", drvdata);
+-	if (ret) {
+-		pr_debug("IRQ %d already in use.\n", drvdata->irq);
+-		dev_err(&pdev->dev, "--request_irq error------irq = %d\n", drvdata->irq);
+-		goto err_free_irq;
+-	}
++	writel(INGENIC_WDT_TIMER_MASK, drvdata->base + INGENIC_REG_WDT_TIMER_MASK_CLR);
+ #endif
++
+ 	platform_set_drvdata(pdev, drvdata);
+ 
+ 	printk("ingenic watchdog probe success\n");
+ 	return 0;
+-#if IRQ_SWITCH
+-err_free_irq:
+-	free_irq(drvdata->irq, drvdata);
+-#endif
+ err_nosrc:
+ 	kfree(drvdata);
+ err_disable_clk:
+@@ -328,20 +327,18 @@ err_out:
  	return ret;
  }
  
@@ -5755,7 +5815,13 @@ index 0897014652c7cfbde51c2db2bb9bfe83bacf8b11..4f708a132bba24c9f1db66ff23d50ce7
  {
  	struct ingenic_wdt_drvdata *drvdata = platform_get_drvdata(pdev);
  
-@@ -341,7 +341,7 @@ static int ingenic_wdt_remove(struct platform_device *pdev)
+ 	ingenic_wdt_stop(&drvdata->wdt);
+ 	unregister_restart_handler(&drvdata->restart_handler);
+-#if IRQ_SWITCH
+-	free_irq(drvdata->irq, drvdata);
+-#endif
++	writel(INGENIC_WDT_TIMER_MASK, drvdata->base + INGENIC_REG_WDT_TIMER_MASK_SET);
+ 	watchdog_unregister_device(&drvdata->wdt);
  	clk_put(drvdata->wdt_clk);
  	clk_put(drvdata->tcu_clk);
  
