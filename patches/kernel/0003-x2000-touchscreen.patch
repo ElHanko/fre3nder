@@ -34,10 +34,10 @@ index bfd9de83389d8833dbe7cc2641cb24493cdf3807..169cf7c634851173d917d13f194ebdaa
  obj-$(CONFIG_TOUCHSCREEN_TSC2005)	+= tsc2005.o
 diff --git a/drivers/input/touchscreen/ns2009.c b/drivers/input/touchscreen/ns2009.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..a1af2c7ab5ebbc3753e445079b80d7dd49ee821d
+index 0000000000000000000000000000000000000000..50746dca1aa732ae23d28f4c018c312d123544a0
 --- /dev/null
 +++ b/drivers/input/touchscreen/ns2009.c
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,273 @@
 +/*
 + * Nsiway NS2009 touchscreen controller driver
 + *
@@ -122,6 +122,8 @@ index 0000000000000000000000000000000000000000..a1af2c7ab5ebbc3753e445079b80d7dd
 +	error = i2c_smbus_read_i2c_block_data(data->client, cmd, 2, raw_data);
 +	if (error < 0)
 +		return error;
++	if (error != sizeof(raw_data))
++		return -EIO;
 +
 +	if (unlikely(raw_data[1] & 0xf))
 +		return -EINVAL;
@@ -147,7 +149,10 @@ index 0000000000000000000000000000000000000000..a1af2c7ab5ebbc3753e445079b80d7dd
 +	 * activate accurately. Boards without the property keep the
 +	 * original upstream Z1-only behavior unchanged. */
 +	if (data->pendown_gpio) {
-+		pen_is_down = gpiod_get_value_cansleep(data->pendown_gpio);
++		ret = gpiod_get_value_cansleep(data->pendown_gpio);
++		if (ret < 0)
++			return ret;
++		pen_is_down = ret;
 +	} else {
 +		/*
 +		 * NS2009 chip supports pressure measurement, but currently it
@@ -176,8 +181,7 @@ index 0000000000000000000000000000000000000000..a1af2c7ab5ebbc3753e445079b80d7dd
 +			data->pen_down = true;
 +		}
 +
-+		input_report_abs(data->input, ABS_X, x);
-+		input_report_abs(data->input, ABS_Y, y);
++		touchscreen_report_pos(data->input, &data->prop, x, y, false);
 +		input_sync(data->input);
 +	} else if (data->pen_down) {
 +		input_report_key(data->input, BTN_TOUCH, 0);
