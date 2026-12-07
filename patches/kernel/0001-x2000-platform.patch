@@ -62086,10 +62086,10 @@ index 0000000000000000000000000000000000000000..553d6826edb32ed61ce0ae64f9a67acc
 +#endif
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/include/ingenicfb.h b/module_drivers/drivers/video/fbdev/ingenic/include/ingenicfb.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7d44da12cad854b1d5c40b096d565de19a517fc5
+index 0000000000000000000000000000000000000000..2773c4186f4227d9c4865b1da7c3e76b8af5783d
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/include/ingenicfb.h
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,148 @@
 +/* drivers/video/fbdev/ingenic/x2000_v12/ingenicfb.h
 + *
 + * Copyright (C) 2016 Ingenic Semiconductor Inc.
@@ -62139,7 +62139,8 @@ index 0000000000000000000000000000000000000000..7d44da12cad854b1d5c40b096d565de1
 +
 +struct ingenicfb_timestamp {
 +#define TIMESTAMP_CAP   16
-+	volatile int wp; /* write position */
++	spinlock_t lock;
++	int wp; /* write position */
 +	int rp; /* read position */
 +	u64 value[TIMESTAMP_CAP];
 +};
@@ -62177,12 +62178,10 @@ index 0000000000000000000000000000000000000000..7d44da12cad854b1d5c40b096d565de1
 +	size_t frm_size;
 +
 +	wait_queue_head_t vsync_wq;
-+	unsigned int vsync_skip_map;    /* 10 bits width */
-+	int vsync_skip_ratio;
++	struct mutex vsync_lock;
 +
 +	struct ingenicfb_timestamp timestamp;
 +
-+	struct mutex lock;
 +	struct mutex suspend_lock;
 +
 +#ifdef CONFIG_HAS_EARLYSUSPEND
