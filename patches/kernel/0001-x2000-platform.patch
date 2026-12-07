@@ -37406,10 +37406,10 @@ index 0000000000000000000000000000000000000000..1cc42cd8a3e66fb721673f3cfead2804
 +obj-$(CONFIG_INGENIC_INTC_CHIP)         += irq-ingenic-chip.o
 diff --git a/module_drivers/drivers/irqchip/irq-ingenic-chip.c b/module_drivers/drivers/irqchip/irq-ingenic-chip.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..5add7f0acb393d3ed35cfbf74bc23089985b70f0
+index 0000000000000000000000000000000000000000..f38adb5a34c7b72174ecb45e22f231a75dc51235
 --- /dev/null
 +++ b/module_drivers/drivers/irqchip/irq-ingenic-chip.c
-@@ -0,0 +1,557 @@
+@@ -0,0 +1,590 @@
 +/*
 + * Copyright (C) 2017 Ingenic Semiconductor Co., Ltd.
 + *
@@ -37702,22 +37702,21 @@ index 0000000000000000000000000000000000000000..5add7f0acb393d3ed35cfbf74bc23089
 +	return IRQ_HANDLED;
 +}
 +
-+static void __init core_irq_setup(struct core_irq_chips *irq_chips)
++static int __init core_irq_setup(struct core_irq_chips *irq_chips)
 +{
 +	struct irq_chip_data *chip = &irq_chips->chip_data;
 +	int ret;
 +	int i;
 +
 +	irq_chips->percpu_irq_chip = alloc_percpu(struct core_irq_chip *);
-+	if (!irq_chips->percpu_irq_chip) {
-+		pr_err("ERROR:alloc cpu intc dev percpu fail!\n");
-+		return;
-+	}
++	if (!irq_chips->percpu_irq_chip)
++		return -ENOMEM;
 +
 +	ret = request_percpu_irq(irq_chips->irq, xburst2_irq_handler, "xburst2-intc", irq_chips->percpu_irq_chip);
 +	if (ret) {
-+		pr_err("ERROR:intc request error,ret: %d check %s %d\n", ret, __FILE__, __LINE__);
-+		return;
++		free_percpu(irq_chips->percpu_irq_chip);
++		irq_chips->percpu_irq_chip = NULL;
++		return ret;
 +	}
 +
 +	cpumask_clear(&chip->irq_idle_mask);
@@ -37733,6 +37732,7 @@ index 0000000000000000000000000000000000000000..5add7f0acb393d3ed35cfbf74bc23089
 +	}
 +
 +	pr_info("core irq setup finished\n");
++	return 0;
 +}
 +
 +static int ingenic_irq_domain_map(struct irq_domain *d, unsigned int irq,
@@ -37760,31 +37760,40 @@ index 0000000000000000000000000000000000000000..5add7f0acb393d3ed35cfbf74bc23089
 +	void __iomem *iobase_ex;
 +	struct irq_domain *domain;
 +	struct irq_chip_data *chip = &irq_chips->chip_data;
-+	int irq;
++	int irq, ret;
 +	struct property *prop;
 +	const unsigned int *vp;
 +	unsigned int pv;
 +	int index = 0;
++	bool boot_cpu_mapped = false;
 +
 +	if (WARN_ON(!node)) {
 +		return -ENODEV;
 +	}
 +
 +	iobase = of_iomap(node, 0);
-+	WARN(!iobase, "Unable to map core intc iobase registers!\n");
++	if (!iobase)
++		return -ENOMEM;
 +
 +	iobase_ex = of_iomap(node, 1);
-+	WARN(!iobase_ex, "Unable to map external intc iobase registers!\n");
-+	irq_chips->iobase = iobase_ex;
++	if (!iobase_ex) {
++		ret = -ENOMEM;
++		goto err_unmap_core;
++	}
 +
-+	irq = irq_of_parse_and_map(node, 0);
-+	WARN(irq < 0, "Failed to get intc irq from DT!\n");
++	irq = of_irq_get(node, 0);
++	if (irq <= 0) {
++		ret = irq ?: -EINVAL;
++		goto err_unmap_external;
++	}
 +
 +	irq_chips->irq = irq;
 +
 +	of_property_for_each_u32(node, "cpu-intc-map", prop, vp, pv) {
 +		if (index % 2) {
 +			cpu_intc_map[index / 2].dev_base = (unsigned int)iobase + pv;
++			if (cpu_intc_map[index / 2].cpu_num == 0)
++				boot_cpu_mapped = true;
 +		} else {
 +			if (index / 2 >= ARRAY_SIZE(cpu_intc_map)) {
 +				printk("parse cpu-intc-iomap, intc define in dt is too large!\n");
@@ -37796,22 +37805,46 @@ index 0000000000000000000000000000000000000000..5add7f0acb393d3ed35cfbf74bc23089
 +		index ++;
 +	}
 +
-+	core_irq_setup(irq_chips);
++	if (!boot_cpu_mapped) {
++		ret = -EINVAL;
++		goto err_unmap_external;
++	}
 +
-+	irq_chips->intc_clk  = clk_get(NULL, "gate_intc");
++	ret = core_irq_setup(irq_chips);
++	if (ret)
++		goto err_unmap_external;
 +
 +	domain = irq_domain_add_legacy(node, INTC_NR_IRQS, 8, 0, &ingenic_irq_domain_ops, chip);
-+	WARN(!iobase, "Unable to register IRQ domain!\n");
++	if (!domain) {
++		ret = -ENOMEM;
++		goto err_free_irq;
++	}
 +
++	irq_chips->iobase = iobase_ex;
++	irq_chips->intc_clk = clk_get(NULL, "gate_intc");
 +	percpu_irq_init(irq_chips, 0);
 +
 +	return 0;
++
++err_free_irq:
++	free_percpu_irq(irq_chips->irq, irq_chips->percpu_irq_chip);
++	free_percpu(irq_chips->percpu_irq_chip);
++	irq_chips->percpu_irq_chip = NULL;
++err_unmap_external:
++	iounmap(iobase_ex);
++err_unmap_core:
++	iounmap(iobase);
++	return ret;
 +}
 +
 +static int __init ingenic_intc_init(struct device_node *node,
 +                                    struct device_node *parent)
 +{
-+	return ingenic_intc_of_init(node);
++	int ret = ingenic_intc_of_init(node);
++
++	if (ret)
++		panic("Failed to initialise XBurst2 INTC: %d\n", ret);
++	return 0;
 +}
 +IRQCHIP_DECLARE(ingenic_intc, "ingenic,core-intc", ingenic_intc_init);
 +

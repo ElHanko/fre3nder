@@ -349,19 +349,19 @@ index 447382efe2dd952368a8bbbce6edb6baea51d1f5..7147cda58fc78e3796401b7481982db2
  
  static int i2c_ingenic_suspend(struct platform_device *pdev, pm_message_t state)
 diff --git a/module_drivers/drivers/irqchip/irq-ingenic-chip.c b/module_drivers/drivers/irqchip/irq-ingenic-chip.c
-index 0ea31b4d4d5a13be9bcd483ec9ffd41ae029fd40..92277a684db1d5ed8545ba0202b00e62879fd4b1 100644
+index f38adb5a34c7b72174ecb45e22f231a75dc51235..28f7388fbf0dcc1e541b86579642a2a3cbffa31d 100644
 --- a/module_drivers/drivers/irqchip/irq-ingenic-chip.c
 +++ b/module_drivers/drivers/irqchip/irq-ingenic-chip.c
-@@ -342,8 +342,6 @@ static int __init ingenic_intc_of_init(struct device_node *node)
+@@ -349,8 +349,6 @@ static int __init ingenic_intc_of_init(struct device_node *node)
  	struct irq_domain *domain;
  	struct irq_chip_data *chip = &irq_chips->chip_data;
- 	int irq;
+ 	int irq, ret;
 -	struct property *prop;
 -	const unsigned int *vp;
  	unsigned int pv;
  	int index = 0;
- 
-@@ -363,7 +361,7 @@ static int __init ingenic_intc_of_init(struct device_node *node)
+ 	bool boot_cpu_mapped = false;
+@@ -377,7 +375,7 @@ static int __init ingenic_intc_of_init(struct device_node *node)
  
  	irq_chips->irq = irq;
  
@@ -369,16 +369,16 @@ index 0ea31b4d4d5a13be9bcd483ec9ffd41ae029fd40..92277a684db1d5ed8545ba0202b00e62
 +	of_property_for_each_u32(node, "cpu-intc-map", pv) {
  		if (index % 2) {
  			cpu_intc_map[index / 2].dev_base = (unsigned int)iobase + pv;
- 		} else {
-@@ -381,7 +379,7 @@ static int __init ingenic_intc_of_init(struct device_node *node)
- 
- 	irq_chips->intc_clk  = clk_get(NULL, "gate_intc");
+ 			if (cpu_intc_map[index / 2].cpu_num == 0)
+@@ -402,7 +400,7 @@ static int __init ingenic_intc_of_init(struct device_node *node)
+ 	if (ret)
+ 		goto err_unmap_external;
  
 -	domain = irq_domain_add_legacy(node, INTC_NR_IRQS, 8, 0, &ingenic_irq_domain_ops, chip);
 +	domain = irq_domain_create_legacy(of_fwnode_handle(node), INTC_NR_IRQS, 8, 0, &ingenic_irq_domain_ops, chip);
- 	WARN(!iobase, "Unable to register IRQ domain!\n");
- 
- 	percpu_irq_init(irq_chips, 0);
+ 	if (!domain) {
+ 		ret = -ENOMEM;
+ 		goto err_free_irq;
 diff --git a/module_drivers/drivers/irqchip/irq-ingenic-cpu.c b/module_drivers/drivers/irqchip/irq-ingenic-cpu.c
 index f5ac91e9bdb39794a02e7f629c38b58942385671..52f42dcf391a7e78484d60520bc59bb316388112 100644
 --- a/module_drivers/drivers/irqchip/irq-ingenic-cpu.c
