@@ -369,7 +369,7 @@ index 1b73f11f9cfbf3552d11fb9b451e3846da974b66..76fe086e4de1e0b2e04a17175f7190c8
  
  	reg_cache->reg_base = reg_base;
 diff --git a/module_drivers/drivers/clocksource/ingenic_core_ost.c b/module_drivers/drivers/clocksource/ingenic_core_ost.c
-index 91cf5e3cd4d261e56fd556be6acad426802094de..e119484d5e04f7972999274876a2dd5797af7986 100644
+index 91cf5e3cd4d261e56fd556be6acad426802094de..3382fc2d49ecd21c455550df3fe0a966ae9e667e 100644
 --- a/module_drivers/drivers/clocksource/ingenic_core_ost.c
 +++ b/module_drivers/drivers/clocksource/ingenic_core_ost.c
 @@ -27,6 +27,7 @@
@@ -380,7 +380,52 @@ index 91cf5e3cd4d261e56fd556be6acad426802094de..e119484d5e04f7972999274876a2dd57
  #include <linux/interrupt.h>
  #include <linux/err.h>
  #include <linux/time.h>
-@@ -464,8 +465,6 @@ static int __init ingenic_ost_init(struct device_node *np)
+@@ -141,31 +142,30 @@ static u64 core_clocksource_get_cycles(struct clocksource *cs)
+ 	return cycle.cycle64;
+ }
+ 
+-static  void tmr_src_suspend(struct clocksource *cs)
++static void tmr_src_suspend(struct clocksource *cs)
+ {
+ 	struct tmr_src *tmr = container_of(cs, struct tmr_src, cs);
+ 	struct core_ost_chip *core_ost = &g_core_ost;
+ 
+-	if (core_ost->core_gate) {
+-		clk_disable_unprepare(core_ost->core_gate);
+-	}
+-	if (tmr->clk_gate) {
+-		clk_disable_unprepare(tmr->clk_gate);
+-	}
++	/* Leave the gates prepared for IRQ-off Syscore resume. */
++	clk_disable(core_ost->core_gate);
++	clk_disable(tmr->clk_gate);
+ }
++
+ static void tmr_src_resume(struct clocksource *cs)
+ {
+ 	struct tmr_src *tmr = container_of(cs, struct tmr_src, cs);
+ 	struct core_ost_chip *core_ost = &g_core_ost;
++	int ret;
+ 
+-	if (tmr->clk_gate) {
+-		clk_prepare_enable(tmr->clk_gate);
+-	}
+-	if (core_ost->core_gate) {
+-		clk_prepare_enable(core_ost->core_gate);
+-	}
+-
++	ret = clk_enable(tmr->clk_gate);
++	if (ret)
++		pr_err("Ingenic OST: failed to resume the global clock: %d\n", ret);
++	ret = clk_enable(core_ost->core_gate);
++	if (ret)
++		pr_err("Ingenic OST: failed to resume the core clock: %d\n", ret);
+ }
++
+ static struct tmr_src g_tmr_src = {
+ 	.cs = {
+ 		.name       = "jz_clocksource",
+@@ -464,8 +464,6 @@ static int __init ingenic_ost_init(struct device_node *np)
  	void __iomem *core_iobase = NULL;
  	int irq, ret;
  	struct resource res;
@@ -389,7 +434,7 @@ index 91cf5e3cd4d261e56fd556be6acad426802094de..e119484d5e04f7972999274876a2dd57
  	unsigned int pv;
  	int index = 0;
  	bool boot_cpu_mapped = false;
-@@ -488,7 +487,7 @@ static int __init ingenic_ost_init(struct device_node *np)
+@@ -488,7 +486,7 @@ static int __init ingenic_ost_init(struct device_node *np)
  		goto err_unmap_core;
  	}
  

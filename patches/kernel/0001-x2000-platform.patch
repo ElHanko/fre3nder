@@ -8221,10 +8221,11 @@ index 0000000000000000000000000000000000000000..d98232e7211cc414d138422afdb5cdb1
 +late_initcall(pm_init);
 diff --git a/arch/mips/xburst2/soc-x2000/pm_fastboot.c b/arch/mips/xburst2/soc-x2000/pm_fastboot.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..87800d098ca7e3a850974471fd64355b5500c9c8
+index 0000000000000000000000000000000000000000..dea931fca21d6bd448fe81b5e51af78a9df024f4
 --- /dev/null
 +++ b/arch/mips/xburst2/soc-x2000/pm_fastboot.c
-@@ -0,0 +1,487 @@
+@@ -0,0 +1,517 @@
++#include <linux/clk.h>
 +#include <linux/init.h>
 +#include <linux/pm.h>
 +#include <linux/irq.h>
@@ -8410,6 +8411,7 @@ index 0000000000000000000000000000000000000000..87800d098ca7e3a850974471fd64355b
 +
 +
 +static struct fastboot_state {
++	struct clk *ost_clk;
 +	struct ost_regs ost;
 +	struct cpm_regs cpm;
 +	struct ccu_regs ccu;
@@ -8417,12 +8419,40 @@ index 0000000000000000000000000000000000000000..87800d098ca7e3a850974471fd64355b
 +
 +int soc_pm_fastboot_prepare(void)
 +{
-+	fastboot_state = kmalloc(sizeof(*fastboot_state), GFP_KERNEL);
-+	return fastboot_state ? 0 : -ENOMEM;
++	struct fastboot_state *state;
++	int ret;
++
++	state = kmalloc(sizeof(*state), GFP_KERNEL);
++	if (!state)
++		return -ENOMEM;
++
++	/* The raw OST snapshot runs between the Syscore suspend and resume. */
++	state->ost_clk = clk_get(NULL, "gate_ost");
++	if (IS_ERR(state->ost_clk)) {
++		ret = PTR_ERR(state->ost_clk);
++		goto free_state;
++	}
++	ret = clk_prepare_enable(state->ost_clk);
++	if (ret)
++		goto put_clock;
++
++	fastboot_state = state;
++	return 0;
++
++put_clock:
++	clk_put(state->ost_clk);
++free_state:
++	kfree(state);
++	return ret;
 +}
 +
 +void soc_pm_fastboot_finish(void)
 +{
++	if (!fastboot_state)
++		return;
++
++	clk_disable_unprepare(fastboot_state->ost_clk);
++	clk_put(fastboot_state->ost_clk);
 +	kfree(fastboot_state);
 +	fastboot_state = NULL;
 +}
