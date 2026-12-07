@@ -4698,7 +4698,7 @@ index c36b9809819b5e909b26dfbd4704bbb323238c48..950476dc91d66e071fd0497b46f54ad8
  
  static const struct of_device_id panel_of_match[] = {
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
-index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..10e2a81a3fb1751240a1fd1c2927e16e861960bc 100644
+index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..7758453f9ca80b19de357b59f56b72d7ab281337 100644
 --- a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
 @@ -76,7 +76,7 @@ struct platform_device *fbdev_pdev = NULL;
@@ -4710,7 +4710,17 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..10e2a81a3fb1751240a1fd1c2927e16e
  
  #ifdef CONFIG_FB_VSYNC_SKIP_DISABLE
  	static unsigned int old_desc_addr = 0;
-@@ -1213,6 +1213,7 @@ early_param("rot_angle", fbdev_rotate_setup); //get nv.rot_angle from kernel cmd
+@@ -880,7 +880,8 @@ static int ingenicfb_do_resume(struct ingenicfb_device *fbdev)
+ 	int ret = 0;
+ 
+ 	ret = dpu_ctrl_resume(dctrl);
+-	dctrl->blank = 0;
++	if (!ret)
++		dctrl->blank = 0;
+ 	return ret;
+ }
+ 
+@@ -1213,6 +1214,7 @@ early_param("rot_angle", fbdev_rotate_setup); //get nv.rot_angle from kernel cmd
  static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *panel)
  {
  	struct fb_info *fb;
@@ -4718,7 +4728,7 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..10e2a81a3fb1751240a1fd1c2927e16e
  	struct dpu_ctrl *dctrl;
  	int ret = 0;
  	int i = 0;
-@@ -1284,14 +1285,15 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+@@ -1284,14 +1286,15 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
  
  	match = of_match_node(ingenicfb_of_match, pdev->dev.of_node);
  	if (!match) {
@@ -4736,7 +4746,7 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..10e2a81a3fb1751240a1fd1c2927e16e
  		}
  		fbdev->video_mode[i] = &panel->modes[i];
  		fbdev->video_modes_num ++;
-@@ -1323,24 +1325,28 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+@@ -1323,24 +1326,28 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
  		rot_ctrl_init(dctrl, fbdev->rot_angle);
  	}
  #endif
@@ -4771,7 +4781,7 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..10e2a81a3fb1751240a1fd1c2927e16e
  		}
  	}
  
-@@ -1357,11 +1363,9 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+@@ -1357,11 +1364,9 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
  
  	ret = ingenicfb_check_var(&fb->var, fb);
  	if (ret) {
@@ -4784,7 +4794,7 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..10e2a81a3fb1751240a1fd1c2927e16e
  
  	fbdev->open_cnt = 0;
  	fbdev->is_lcd_en = 0;
-@@ -1373,7 +1377,7 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+@@ -1373,7 +1378,7 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
  		ret = ingenicfb_alloc_vidmem(fbdev, fb->var.xres, fb->var.yres, fb->var.bits_per_pixel);
  		if (ret) {
  			dev_err(&pdev->dev, "Failed to allocate video memory\n");
@@ -4793,7 +4803,7 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..10e2a81a3fb1751240a1fd1c2927e16e
  		}
  
  		fb->fix = ingenicfb_fix;
-@@ -1383,13 +1387,6 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+@@ -1383,13 +1388,6 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
  		fb->screen_size = fb->fix.line_length * fb->var.yres;
  		fb->screen_base = fbdev->vidmem[0];
  		fb->pseudo_palette = fbdev->pseudo_palette;
@@ -4807,7 +4817,7 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..10e2a81a3fb1751240a1fd1c2927e16e
  	}
  
  	/*1. Common setup. */
-@@ -1410,8 +1407,6 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+@@ -1410,8 +1408,6 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
  
  		dpu_ctrl_rdma_start(dctrl);
  
@@ -4816,7 +4826,7 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..10e2a81a3fb1751240a1fd1c2927e16e
  		dctrl->work_in_rdma = true;
  	} else {
  		dctrl->work_in_rdma = false;
-@@ -1421,8 +1416,8 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+@@ -1421,8 +1417,8 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
  		/*2. compfb init and export.*/
  		fbdev->compfb = hw_compfb_init(fbdev);
  		if (IS_ERR_OR_NULL(fbdev->compfb)) {
@@ -4827,7 +4837,7 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..10e2a81a3fb1751240a1fd1c2927e16e
  		}
  
  		/*3. export composer.*/
-@@ -1430,6 +1425,17 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+@@ -1430,6 +1426,17 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
  		fbdev->compfb->dev = &pdev->dev;
  		fbdev->compfb->panel = panel;
  	}
@@ -4845,7 +4855,7 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..10e2a81a3fb1751240a1fd1c2927e16e
  #ifdef CONFIG_HW_COMPOSER_V4L2_M2M
  	{
  		fbdev->comp_v4l2 = hw_comp_v4l2_init(&pdev->dev);
-@@ -1442,83 +1448,101 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
+@@ -1442,83 +1449,101 @@ static int ingenicfb_do_probe(struct platform_device *pdev, struct lcd_panel *pa
  		dev_err(fbdev->dev, "failed to init sysfs!\n");
  	}
  #endif
@@ -4991,7 +5001,7 @@ index ab5f0f3db5814b3b1d7e092fb1f4ddb695ff2e97..10e2a81a3fb1751240a1fd1c2927e16e
  }
  
  static void ingenicfb_shutdown(struct platform_device *pdev)
-@@ -1581,21 +1605,35 @@ static struct platform_driver ingenicfb_driver = {
+@@ -1581,21 +1606,35 @@ static struct platform_driver ingenicfb_driver = {
  
  static int __init ingenicfb_init(void)
  {

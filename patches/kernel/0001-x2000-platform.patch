@@ -53390,10 +53390,10 @@ index 0000000000000000000000000000000000000000..c4c1fb77ca9fb0b9cc8276beace29139
 +
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..7d48de8dc8539ddd9274f8669e7c781057f502af
+index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9d38a52e3
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c
-@@ -0,0 +1,2381 @@
+@@ -0,0 +1,2409 @@
 +#include <linux/module.h>
 +#include <linux/kernel.h>
 +#include <linux/errno.h>
@@ -55565,6 +55565,7 @@ index 0000000000000000000000000000000000000000..7d48de8dc8539ddd9274f8669e7c7810
 +	dev_info(dev, "dpu_ctrl_init start!\n");
 +
 +	spin_lock_init(&dctrl->irq_lock);
++	mutex_init(&dctrl->power_lock);
 +	init_waitqueue_head(&dctrl->wq);
 +
 +	/* The panel can finish probe after the platform driver has bound. */
@@ -55664,6 +55665,7 @@ index 0000000000000000000000000000000000000000..7d48de8dc8539ddd9274f8669e7c7810
 +		dctrl->dsi_sysfs_created = !mipi_dsi_sysfs_init(dctrl);
 +	}
 +
++	dctrl->clocks_enabled = true;
 +	devres_close_group(dev, dctrl);
 +	dev_info(dev, "dpu_ctrl_init success\n");
 +	return 0;
@@ -55695,17 +55697,20 @@ index 0000000000000000000000000000000000000000..7d48de8dc8539ddd9274f8669e7c7810
 +		jzdsi_remove(dctrl->dsi);
 +	}
 +
-+	if (!dctrl->blank) {
++	mutex_lock(&dctrl->power_lock);
++	if (dctrl->clocks_enabled) {
 +		reg_write(dctrl, DC_INTC, 0);
 +		dpu_ctrl_rdma_stop(dctrl, QCK_STOP);
 +		dpu_ctrl_comp_stop(dctrl, QCK_STOP);
 +	}
 +	devm_free_irq(dev, dctrl->irq, dctrl);
 +
-+	if (!dctrl->blank) {
++	if (dctrl->clocks_enabled) {
 +		clk_disable_unprepare(dctrl->pclk);
 +		clk_disable_unprepare(dctrl->clk);
++		dctrl->clocks_enabled = false;
 +	}
++	mutex_unlock(&dctrl->power_lock);
 +	iounmap(dctrl->base);
 +	devres_release_group(dev, dctrl);
 +}
@@ -55713,6 +55718,11 @@ index 0000000000000000000000000000000000000000..7d48de8dc8539ddd9274f8669e7c7810
 +int dpu_ctrl_suspend(struct dpu_ctrl *dctrl)
 +{
 +	int ret = 0;
++
++	mutex_lock(&dctrl->power_lock);
++	if (!dctrl->clocks_enabled)
++		goto out;
++
 +	if (dctrl->panel->lcd_type == LCD_TYPE_MIPI_SLCD || dctrl->panel->lcd_type == LCD_TYPE_MIPI_TFT) {
 +		dctrl->dsi->master_ops->set_blank_mode(dctrl->dsi, FB_BLANK_POWERDOWN);
 +	}
@@ -55730,16 +55740,32 @@ index 0000000000000000000000000000000000000000..7d48de8dc8539ddd9274f8669e7c7810
 +		dpu_ctrl_comp_stop(dctrl, QCK_STOP);
 +	}
 +
++	reg_write(dctrl, DC_INTC, 0);
++	synchronize_irq(dctrl->irq);
 +	clk_disable_unprepare(dctrl->clk);
 +	clk_disable_unprepare(dctrl->pclk);
-+
++	dctrl->clocks_enabled = false;
++out:
++	mutex_unlock(&dctrl->power_lock);
 +	return 0;
 +}
 +
 +int dpu_ctrl_resume(struct dpu_ctrl *dctrl)
 +{
-+	clk_prepare_enable(dctrl->pclk);
-+	clk_prepare_enable(dctrl->clk);
++	int ret = 0;
++
++	mutex_lock(&dctrl->power_lock);
++	if (!dctrl->clocks_enabled) {
++		ret = clk_prepare_enable(dctrl->pclk);
++		if (ret)
++			goto out;
++		ret = clk_prepare_enable(dctrl->clk);
++		if (ret) {
++			clk_disable_unprepare(dctrl->pclk);
++			goto out;
++		}
++		dctrl->clocks_enabled = true;
++	}
 +
 +	/*!! dpu must not enabled before dsi UNBLANK.*/
 +	if ((dctrl->panel->lcd_type == LCD_TYPE_MIPI_SLCD || dctrl->panel->lcd_type == LCD_TYPE_MIPI_TFT)
@@ -55761,7 +55787,9 @@ index 0000000000000000000000000000000000000000..7d48de8dc8539ddd9274f8669e7c7810
 +		dpu_ctrl_comp_start(dctrl, 0);
 +	}
 +
-+	return 0;
++out:
++	mutex_unlock(&dctrl->power_lock);
++	return ret;
 +}
 +
 +static void ingenic_dsi_worker(struct work_struct *work)
@@ -55777,13 +55805,14 @@ index 0000000000000000000000000000000000000000..7d48de8dc8539ddd9274f8669e7c7810
 +
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.h b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b63ef7762dea6c152f7cbf045bf497a7876273e8
+index 0000000000000000000000000000000000000000..475b46ade6b13e74d78ee1612a49901cc50c27df
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.h
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,217 @@
 +#ifndef __DPU_CTRL_H__
 +#define __DPU_CTRL_H__
 +
++#include <linux/mutex.h>
 +#include <libdmmu.h>
 +#include "../include/uapi_ingenicfb.h"
 +#include "../include/jz_dsim.h"
@@ -55895,6 +55924,8 @@ index 0000000000000000000000000000000000000000..b63ef7762dea6c152f7cbf045bf497a7
 +	struct clk *clk;
 +	struct clk *pclk;
 +	struct clk *rot_clk;
++	struct mutex power_lock;
++	bool clocks_enabled;
 +
 +	spinlock_t  irq_lock;
 +
