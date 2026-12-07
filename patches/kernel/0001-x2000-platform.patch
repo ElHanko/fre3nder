@@ -4832,7 +4832,7 @@ index 0000000000000000000000000000000000000000..65a26739f912734cb811a766a10d46ba
 +#endif
 diff --git a/arch/mips/xburst2/soc-x2000/include/libdmmu.h b/arch/mips/xburst2/soc-x2000/include/libdmmu.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a4f6f49e96b7c4a8382bcc45ba60a01329dcbd90
+index 0000000000000000000000000000000000000000..da51fcbaa0a7d557498c1dccc6dc44611e2bae73
 --- /dev/null
 +++ b/arch/mips/xburst2/soc-x2000/include/libdmmu.h
 @@ -0,0 +1,30 @@
@@ -4857,7 +4857,7 @@ index 0000000000000000000000000000000000000000..a4f6f49e96b7c4a8382bcc45ba60a013
 +
 +int dmmu_register_mm_notifier(struct dmmu_mm_notifier *dmn);
 +
-+unsigned long dmmu_map(struct device *dev, unsigned long vaddr, unsigned long len);
++long dmmu_map(struct device *dev, unsigned long vaddr, unsigned long len);
 +int dmmu_flush_cache(unsigned long vaddr, unsigned long len);
 +int dmmu_unmap(struct device *dev, unsigned long vaddr, int len);
 +int dmmu_unmap_all(struct device *dev);
@@ -6773,10 +6773,10 @@ index 0000000000000000000000000000000000000000..2b99ad4e8a92d47d576dcaf037acd314
 +
 diff --git a/arch/mips/xburst2/soc-x2000/libdmmu.c b/arch/mips/xburst2/soc-x2000/libdmmu.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b656dd48057
+index 0000000000000000000000000000000000000000..341fd5612821f590d93b73d9442c280fb101faa4
 --- /dev/null
 +++ b/arch/mips/xburst2/soc-x2000/libdmmu.c
-@@ -0,0 +1,1107 @@
+@@ -0,0 +1,1082 @@
 +/*
 + * This driver is used by VPU driver.
 + *
@@ -6826,6 +6826,8 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +#include <linux/mmu_context.h>
 +#include <linux/mmu_notifier.h>
 +#include <linux/pgtable.h>
++#include <linux/overflow.h>
++#include <linux/sizes.h>
 +
 +#include <libdmmu.h>
 +#define print_dbg(f, arg...) printk(KERN_INFO "dpu: %s, %d: " f "\n", __func__, __LINE__, ## arg)
@@ -6836,8 +6838,6 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +#define DMMU_PTE_VLD        0x01
 +#define DMMU_PMD_VLD        0x01
 +
-+#define KSEG0_LOW_LIMIT     0x80000000
-+#define KSEG1_HEIGH_LIMIT   0xC0000000
 +
 +enum mem_break {
 +	MODE1,  /* 13 24 57 68 911 1012 ... */
@@ -7182,55 +7182,31 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +	return NULL;
 +}
 +
-+static void handle_add_map(struct device *dev, struct dmmu_handle *h, unsigned long vaddr, unsigned long len)
++static int dmmu_get_pte(struct mm_struct *mm, unsigned long addr, u32 *entry)
 +{
-+	struct map_node *n = kmalloc(sizeof(*n), GFP_KERNEL);
-+	if (n == NULL) {
-+		printk("malloc map_list node failed !!\n");
-+		return;
-+	}
-+	n->dev = dev;
-+	n->start = vaddr;
-+	n->len = len;
-+	INIT_LIST_HEAD(&n->list);
-+	list_add(&n->list, &h->map_list);
-+}
++	pgd_t *pgd = pgd_offset(mm, addr);
++	p4d_t *p4d = p4d_offset(pgd, addr);
++	pud_t *pud = pud_offset(p4d, addr);
++	pmd_t *pmd = pmd_offset(pud, addr);
++	unsigned long pfn;
++	spinlock_t *ptl;
++	pte_t *ptep, pte;
 +
-+static unsigned int get_pfn(unsigned int vaddr)
-+{
-+	pgd_t *pgdir;
-+	pmd_t *pmdir;
-+	pte_t *pte;
-+	pgdir = pgd_offset(current->mm, vaddr);
-+	if (pgd_none(*pgdir) || pgd_bad(*pgdir)) {
-+		return 0;
-+	}
-+	pmdir = pmd_offset((pud_t *)pgdir, vaddr);
-+	if (pmd_none(*pmdir) || pmd_bad(*pmdir)) {
-+		return 0;
-+	}
-+	// TODO: 如果是kmap的地址，比如C空间的地址这里需要处理一下使用pte_offset_kmap.
-+	pte = pte_offset_kernel(pmdir, vaddr);
-+	if (pte_present(*pte)) {
++	if (pmd_none(*pmd) || pmd_bad(*pmd) || pmd_leaf(*pmd))
++		return -EFAULT;
++	ptep = pte_offset_map_lock(mm, pmd, addr, &ptl);
++	if (!ptep)
++		return -EFAULT;
++	pte = ptep_get(ptep);
++	pte_unmap_unlock(ptep, ptl);
 +
-+		return pte_pfn(*pte) << PAGE_SHIFT;
-+	}
-+
-+	return 0;
-+}
-+
-+static unsigned long dmmu_v2pfn(unsigned long vaddr)
-+{
-+	if (vaddr < KSEG0_LOW_LIMIT) {
-+		return get_pfn(vaddr);
-+	}
-+
-+	if (vaddr >= KSEG0_LOW_LIMIT && vaddr < KSEG1_HEIGH_LIMIT) {
-+		return virt_to_phys((void *)vaddr);
-+	}
-+
-+	panic("dmmu_v2pfn error!");
-+	return 0;
++	if (!pte_present(pte))
++		return -EFAULT;
++	pfn = pte_pfn(pte);
++	if (pfn > (U32_MAX >> PAGE_SHIFT) || !pfn_valid(pfn))
++		return -EFAULT;
++	*entry = (pfn << PAGE_SHIFT) | DMMU_PTE_VLD;
++	return *entry == reserved_pte ? -EFAULT : 0;
 +}
 +
 +static unsigned long unmap_node(struct pmd_node *n, unsigned long vaddr, unsigned long end, int check)
@@ -7240,7 +7216,7 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +	int free = !check || (--n->count == 0);
 +	struct page *page = NULL;
 +
-+	if (vaddr && end) {
++	if (end) {
 +		while (index < 1024 && vaddr < end) {
 +			if (pte[index] & MAP_CONUT_MASK) {
 +				pte[index] -= MAP_COUNT;
@@ -7265,37 +7241,6 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +	return vaddr;
 +}
 +
-+static unsigned long map_node(struct pmd_node *n, unsigned int vaddr, unsigned int end)
-+{
-+	unsigned int *pte = (unsigned int *)n->page;
-+	int index = ((vaddr & 0x3ff000) >> 12);
-+	struct page *page = NULL;
-+	unsigned long pfn = 0;
-+
-+
-+	while (index < 1024 && vaddr < end) {
-+		if (pte[index] == reserved_pte) {
-+
-+			mmap_write_lock(current->mm);
-+
-+			pfn = dmmu_v2pfn(vaddr) >> PAGE_SHIFT;
-+			page = pfn_to_page(pfn);
-+
-+			SetPageReserved(page);
-+
-+			pte[index] = (pfn << PAGE_SHIFT) | DMMU_PTE_VLD;
-+
-+			mmap_write_unlock(current->mm);
-+		} else {
-+			pte[index] += MAP_COUNT;
-+		}
-+		index++;
-+		vaddr += 4096;
-+	}
-+	n->count++;
-+	return vaddr;
-+}
-+
 +static struct pmd_node *find_node(struct dmmu_handle *h, unsigned int vaddr)
 +{
 +	struct list_head *pos, *next;
@@ -7310,28 +7255,31 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +	return NULL;
 +}
 +
-+static struct pmd_node *add_node(struct dmmu_handle *h, unsigned int vaddr)
++static struct pmd_node *alloc_node(unsigned long addr)
 +{
++	struct pmd_node *node;
++	u32 *pte;
 +	int i;
-+	unsigned long *pte;
-+	unsigned long *pgd = (unsigned long *)h->pdg;
-+	struct pmd_node *n = kmalloc(sizeof(*n), GFP_KERNEL);
-+	INIT_LIST_HEAD(&n->list);
-+	n->count = 0;
-+	n->index = vaddr & 0xffc00000;
-+	n->page = __get_free_page(GFP_KERNEL);
-+	SetPageReserved(virt_to_page((void *)n->page));
 +
-+	pte = (unsigned long *)n->page;
-+	for (i = 0; i < 1024; i++) {
-+		pte[i] = reserved_pte;
++	node = kzalloc(sizeof(*node), GFP_KERNEL);
++	if (!node)
++		return NULL;
++	node->page = __get_free_page(GFP_KERNEL);
++	if (!node->page) {
++		kfree(node);
++		return NULL;
 +	}
 +
-+	list_add(&n->list, &h->pmd_list);
++	node->index = addr & 0xffc00000;
++	pte = (u32 *)node->page;
++	for (i = 0; i < 1024; i++)
++		pte[i] = reserved_pte;
++	return node;
++}
 +
-+	pgd[vaddr >> 22] = dmmu_v2pfn(n->page) | DMMU_PMD_VLD;
-+	//  printk(">>>>>>> n->page = %lx, pgd[vaddr>>22] = %lx <<<<<<<\n\n", n->page, pgd[vaddr>>22]);
-+	return n;
++static unsigned long dmmu_node_end(unsigned long addr, unsigned long end)
++{
++	return min(end, (addr & 0xffc00000UL) + SZ_4M);
 +}
 +
 +static struct dmmu_handle *find_handle(void)
@@ -7348,48 +7296,28 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +	return NULL;
 +}
 +
-+/**
-+* @brief unmap node from map list, clear each pmd_node in pmd_list,
-+*   Not free handle, let dmmu_unmap_all do it.
-+*
-+* @param h
-+*
-+* @return
-+*/
-+static int dmmu_unmap_node_unlock(struct dmmu_handle *h)
++static void dmmu_unmap_range(struct dmmu_handle *h, unsigned long addr, unsigned long end)
 +{
-+	struct map_node *cn;
-+	struct list_head *pos, *next;
-+
-+	unsigned long vaddr;
-+	int len;
-+	unsigned long end;
-+
 +	struct pmd_node *node;
 +
-+	list_for_each_safe(pos, next, &h->map_list) {
-+		/* find and delete a map node from map_list */
-+		cn = list_entry(pos, struct map_node, list);
-+		vaddr = cn->start;
-+		len = cn->len;
-+		end = vaddr + len;
-+
-+		while (vaddr < end) {
-+			node = find_node(h, vaddr);
-+			if (node) {
-+				vaddr = unmap_node(node, vaddr, end, 1);
-+			}
-+		}
-+
-+		list_del(&cn->list);
-+		kfree(cn);
++	for (addr &= PAGE_MASK; addr < end; ) {
++		node = find_node(h, addr);
++		if (WARN_ON_ONCE(!node))
++			break;
++		addr = unmap_node(node, addr, end, 1);
 +	}
-+
-+
-+	return 0;
-+
 +}
 +
++static void dmmu_unmap_node_unlock(struct dmmu_handle *h)
++{
++	struct map_node *map, *next;
++
++	list_for_each_entry_safe(map, next, &h->map_list, list) {
++		dmmu_unmap_range(h, map->start, map->start + map->len);
++		list_del(&map->list);
++		kfree(map);
++	}
++}
 +
 +void dmmu_mm_release(struct mmu_notifier *mn,
 +                     struct mm_struct *mm)
@@ -7421,27 +7349,23 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +	struct dmmu_handle *h;
 +	unsigned int pgd_index;
 +	unsigned long *pgd;
++	int ret;
 +
-+	h = kmalloc(sizeof(struct dmmu_handle), GFP_KERNEL);
-+	if (!h) {
-+		return NULL;
-+	}
++	h = kmalloc(sizeof(*h), GFP_KERNEL);
++	if (!h)
++		return ERR_PTR(-ENOMEM);
 +
 +	h->tgid = current->tgid;
 +	h->pdg = __get_free_page(GFP_KERNEL);
 +	if (!h->pdg) {
-+		pr_err("%s %d, Get free page for PGD error\n",
-+		       __func__, __LINE__);
 +		kfree(h);
-+		return NULL;
++		return ERR_PTR(-ENOMEM);
 +	}
 +	SetPageReserved(virt_to_page((void *)h->pdg));
 +
 +	pgd = (unsigned long *)h->pdg;
-+
-+	for (pgd_index = 0; pgd_index < PTRS_PER_PGD; pgd_index++) {
++	for (pgd_index = 0; pgd_index < PTRS_PER_PGD; pgd_index++)
 +		pgd[pgd_index] = res_pte_paddr;
-+	}
 +
 +	INIT_LIST_HEAD(&h->list);
 +	INIT_LIST_HEAD(&h->pmd_list);
@@ -7449,63 +7373,38 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +	INIT_LIST_HEAD(&h->dev_notifier_list);
 +	mutex_init(&h->lock);
 +
-+	/* register exit_mmap notify */
 +	h->handle_mm = current->mm;
-+
 +	h->mn.ops = &dmmu_mm_notifier_ops;
-+
-+	mmu_notifier_register(&h->mn, h->handle_mm);
-+
-+	list_add(&h->list, &handle_list);
++	ret = mmu_notifier_register(&h->mn, h->handle_mm);
++	if (ret) {
++		ClearPageReserved(virt_to_page((void *)h->pdg));
++		free_page(h->pdg);
++		kfree(h);
++		return ERR_PTR(ret);
++	}
 +
 +	return h;
 +}
 +
-+static int dmmu_make_present(unsigned long addr, unsigned long end)
++static int dmmu_make_present(struct vm_area_struct *vma, unsigned long start,
++			     unsigned long end)
 +{
-+#if 0
-+	unsigned long i;
-+	for (i = addr; i < end; i += 4096) {
-+		*(volatile unsigned char *)(i) = 0;
-+	}
-+	*(volatile unsigned char *)(end - 1) = 0;
-+	return 0;
-+#else
-+	int ret, len, write;
-+	struct vm_area_struct *vma;
-+	unsigned long vm_page_prot;
++	pgprot_t prot = vma->vm_page_prot;
++	unsigned long pages = (end - start) >> PAGE_SHIFT;
++	unsigned int flags = vma->vm_flags & VM_WRITE ? FOLL_WRITE : 0;
++	long ret;
 +
-+	mmap_write_lock(current->mm);
-+	vma = find_vma(current->mm, addr);
-+	if (!vma) {
-+		printk("dmmu_make_present error. addr=%lx len=%lx\n", addr, end - addr);
-+		mmap_write_unlock(current->mm);
-+		return -1;
-+	}
-+
-+	if (vma->vm_flags & VM_PFNMAP) {
-+		mmap_write_unlock(current->mm);
++	if (vma->vm_flags & VM_PFNMAP)
 +		return 0;
-+	}
-+	write = (vma->vm_flags & VM_WRITE) != 0;
-+	BUG_ON(addr >= end);
-+	BUG_ON(end > vma->vm_end);
 +
-+	vm_page_prot = pgprot_val(vma->vm_page_prot);
-+	vma->vm_page_prot = __pgprot(vm_page_prot | _PAGE_VALID | _PAGE_ACCESSED | _PAGE_PRESENT);
++	vma->vm_page_prot = __pgprot(pgprot_val(prot) |
++				      _PAGE_VALID | _PAGE_ACCESSED | _PAGE_PRESENT);
++	ret = get_user_pages(start, pages, flags, NULL);
++	vma->vm_page_prot = prot;
 +
-+	len = DIV_ROUND_UP(end, PAGE_SIZE) - addr / PAGE_SIZE;
-+	ret = get_user_pages(addr, len, write, NULL);
-+	vma->vm_page_prot = __pgprot(vm_page_prot);
-+	if (ret < 0) {
-+		printk("dmmu_make_present get_user_pages error(%d). addr=%lx len=%lx\n", 0 - ret, addr, end - addr);
-+		mmap_write_unlock(current->mm);
++	if (ret < 0)
 +		return ret;
-+	}
-+
-+	mmap_write_unlock(current->mm);
-+	return ret == len ? 0 : -1;
-+#endif
++	return ret == pages ? 0 : -EFAULT;
 +}
 +
 +static void dmmu_cache_wback(struct dmmu_handle *h)
@@ -7513,60 +7412,150 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +	struct list_head *pos, *next;
 +	struct pmd_node *n;
 +
-+	dma_cache_wback(h->pdg, PAGE_SIZE);
-+
 +	list_for_each_safe(pos, next, &h->pmd_list) {
 +		n = list_entry(pos, struct pmd_node, list);
 +		dma_cache_wback(n->page, PAGE_SIZE);
 +	}
++	dma_cache_wback(h->pdg, PAGE_SIZE);
 +}
 +
 +static void dmmu_dump_handle(struct seq_file *m, void *v, struct dmmu_handle *h);
 +
-+unsigned long dmmu_map(struct device *dev, unsigned long vaddr, unsigned long len)
++long dmmu_map(struct device *dev, unsigned long vaddr, unsigned long len)
 +{
-+	int end = vaddr + len;
++	struct mm_struct *mm = current->mm;
 +	struct dmmu_handle *h;
-+	struct pmd_node *node;
++	struct vm_area_struct *vma;
++	struct map_node *map;
++	struct pmd_node *node, *next;
++	unsigned long end, start, addr, limit;
++	u32 *entries, *entry;
++	bool new_handle = false;
++	long ret;
++	LIST_HEAD(new_nodes);
++
++	if (!mm || !len || check_add_overflow(vaddr, len, &end) || end > TASK_SIZE)
++		return -EINVAL;
++	if (!res_pte_paddr)
++		return -ENODEV;
 +
 +	h = find_handle();
 +	if (!h) {
 +		h = create_handle();
-+	}
-+	if (!h) {
-+		return 0;
++		if (IS_ERR(h))
++			return PTR_ERR(h);
++		new_handle = true;
 +	}
 +
 +	mutex_lock(&h->lock);
-+#ifdef DEBUG
-+	printk("(pid %d)dmmu_map %lx %lx================================================\n", h->tgid, vaddr, len);
-+#endif
++	mmap_write_lock(mm);
++	vma = find_vma(mm, vaddr);
++	if (!vma || vaddr < vma->vm_start || end > vma->vm_end) {
++		ret = -EFAULT;
++		goto unlock;
++	}
 +	if (check_map(h, vaddr, len)) {
-+		mutex_unlock(&h->lock);
-+		return dmmu_v2pfn(h->pdg);
++		ret = virt_to_phys((void *)h->pdg);
++		goto unlock;
 +	}
 +
-+	if (dmmu_make_present(vaddr, vaddr + len)) {
-+		mutex_unlock(&h->lock);
-+		return 0;
-+	}
++	start = vaddr & PAGE_MASK;
++	limit = PAGE_ALIGN(end);
++	ret = dmmu_make_present(vma, start, limit);
++	if (ret)
++		goto unlock;
 +
-+	handle_add_map(dev, h, vaddr, len);
++	ret = -ENOMEM;
++	map = kmalloc(sizeof(*map), GFP_KERNEL);
++	if (!map)
++		goto unlock;
++	entries = kvmalloc_array((limit - start) >> PAGE_SHIFT, sizeof(*entries), GFP_KERNEL);
++	if (!entries)
++		goto free_map;
 +
-+	while (vaddr < end) {
-+		node = find_node(h, vaddr);
++	/* Stage the PTE values and allocate all missing page tables first. */
++	entry = entries;
++	for (addr = start; addr < limit; ) {
++		unsigned long node_end = dmmu_node_end(addr, limit);
++		u32 *pte;
++
++		node = find_node(h, addr);
 +		if (!node) {
-+			node = add_node(h, vaddr);
++			node = alloc_node(addr);
++			if (!node) {
++				ret = -ENOMEM;
++				goto free_entries;
++			}
++			list_add_tail(&node->list, &new_nodes);
 +		}
-+		vaddr = map_node(node, vaddr, end);
++		pte = (u32 *)node->page + ((addr & 0x3ff000) >> PAGE_SHIFT);
++		for (; addr < node_end; addr += PAGE_SIZE, pte++, entry++) {
++			if (*pte == reserved_pte) {
++				ret = dmmu_get_pte(mm, addr, entry);
++				if (ret)
++					goto free_entries;
++			} else {
++				if ((*pte & MAP_CONUT_MASK) == MAP_CONUT_MASK) {
++					ret = -EOVERFLOW;
++					goto free_entries;
++				}
++				*entry = *pte + MAP_COUNT;
++			}
++		}
++	}
++
++	/* No fallible work remains. Publish only the fully prepared mapping. */
++	list_splice_tail_init(&new_nodes, &h->pmd_list);
++	entry = entries;
++	for (addr = start; addr < limit; ) {
++		unsigned long node_end = dmmu_node_end(addr, limit);
++		unsigned long *pgd = (unsigned long *)h->pdg;
++		u32 *pte;
++
++		node = find_node(h, addr);
++		pgd[addr >> 22] = virt_to_phys((void *)node->page) | DMMU_PMD_VLD;
++		pte = (u32 *)node->page + ((addr & 0x3ff000) >> PAGE_SHIFT);
++		for (; addr < node_end; addr += PAGE_SIZE, pte++, entry++) {
++			if (*pte == reserved_pte)
++				SetPageReserved(pfn_to_page(*entry >> PAGE_SHIFT));
++			*pte = *entry;
++		}
++		if (!node->count)
++			SetPageReserved(virt_to_page((void *)node->page));
++		node->count++;
 +	}
 +	dmmu_cache_wback(h);
-+#ifdef DEBUG
-+	dmmu_dump_handle(NULL, NULL, h);
-+#endif
-+	mutex_unlock(&h->lock);
 +
-+	return dmmu_v2pfn(h->pdg);
++	map->dev = dev;
++	map->start = vaddr;
++	map->len = len;
++	list_add(&map->list, &h->map_list);
++	if (new_handle)
++		list_add(&h->list, &handle_list);
++
++	kvfree(entries);
++	ret = virt_to_phys((void *)h->pdg);
++	goto unlock;
++
++free_entries:
++	list_for_each_entry_safe(node, next, &new_nodes, list) {
++		list_del(&node->list);
++		free_page(node->page);
++		kfree(node);
++	}
++	kvfree(entries);
++free_map:
++	kfree(map);
++unlock:
++	mmap_write_unlock(mm);
++	mutex_unlock(&h->lock);
++	if (new_handle && ret < 0) {
++		mmu_notifier_unregister(&h->mn, mm);
++		ClearPageReserved(virt_to_page((void *)h->pdg));
++		free_page(h->pdg);
++		kfree(h);
++	}
++	return ret;
 +}
 +EXPORT_SYMBOL(dmmu_map);
 +
@@ -7628,7 +7617,6 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +{
 +	unsigned long end = vaddr + len;
 +	struct dmmu_handle *h;
-+	struct pmd_node *node;
 +	struct map_node *n;
 +
 +	h = find_handle();
@@ -7654,12 +7642,7 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +	list_del(&n->list);
 +	kfree(n);
 +
-+	while (vaddr < end) {
-+		node = find_node(h, vaddr);
-+		if (node) {
-+			vaddr = unmap_node(node, vaddr, end, 1);
-+		}
-+	}
++	dmmu_unmap_range(h, vaddr, end);
 +
 +	if (list_empty(&h->pmd_list) && list_empty(&h->map_list)) {
 +		list_del(&h->list);
@@ -7682,7 +7665,6 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +{
 +	struct dmmu_handle *h;
 +	struct pmd_node *node;
-+	struct map_node *cn;
 +	struct list_head *pos, *next;
 +
 +	h = find_handle();
@@ -7692,15 +7674,7 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +
 +	mutex_lock(&h->lock);
 +
-+	list_for_each_safe(pos, next, &h->map_list) {
-+		cn = list_entry(pos, struct map_node, list);
-+		node = find_node(h, cn->start);
-+		if (node) {
-+			unmap_node(node, cn->start, cn->len, 1);
-+		}
-+		list_del(&cn->list);
-+		kfree(cn);
-+	}
++	dmmu_unmap_node_unlock(h);
 +
 +	list_for_each_safe(pos, next, &h->pmd_list) {
 +		node = list_entry(pos, struct pmd_node, list);
@@ -7768,10 +7742,10 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +	if (!reserved_page) {
 +		pr_err("%s %d, Get reserved page error\n",
 +		       __func__, __LINE__);
-+		return ENOMEM;
++		return -ENOMEM;
 +	}
 +	SetPageReserved(virt_to_page((void *)reserved_page));
-+	reserved_pte = dmmu_v2pfn(reserved_page) | DMMU_PTE_VLD;
++	reserved_pte = virt_to_phys((void *)reserved_page) | DMMU_PTE_VLD;
 +
 +	res_page_paddr = virt_to_phys((void *)reserved_page) | 0xFFF;
 +
@@ -7779,8 +7753,9 @@ index 0000000000000000000000000000000000000000..7eb8ab1599472eb34f8f864432a87b65
 +	if (!res_pte_vaddr) {
 +		pr_err("%s %d, Get free page for PTE error\n",
 +		       __func__, __LINE__);
++		ClearPageReserved(virt_to_page((void *)reserved_page));
 +		free_page(reserved_page);
-+		return ENOMEM;
++		return -ENOMEM;
 +	}
 +	SetPageReserved(virt_to_page(res_pte_vaddr));
 +	res_pte_paddr = virt_to_phys((void *)res_pte_vaddr) | DMMU_PTE_VLD;
@@ -53385,10 +53360,10 @@ index 0000000000000000000000000000000000000000..c4c1fb77ca9fb0b9cc8276beace29139
 +
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..e8ad019f1827c7bf0fe4934b247eeee3f8499c0c
+index 0000000000000000000000000000000000000000..1b36345ba0ec0153a6d4f06ca2b37b05f31b7c4e
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c
-@@ -0,0 +1,2470 @@
+@@ -0,0 +1,2482 @@
 +#include <linux/module.h>
 +#include <linux/kernel.h>
 +#include <linux/errno.h>
@@ -53414,6 +53389,7 @@ index 0000000000000000000000000000000000000000..e8ad019f1827c7bf0fe4934b247eeee3
 +#include <asm/cacheflush.h>
 +#include <linux/of_address.h>
 +#include <linux/atomic.h>
++#include <linux/overflow.h>
 +#ifdef CONFIG_MMU_NOTIFIER
 +	#include <libdmmu.h>
 +#endif
@@ -54931,37 +54907,46 @@ index 0000000000000000000000000000000000000000..e8ad019f1827c7bf0fe4934b247eeee3
 +};
 +
 +/* The DMMU release callback holds its handle lock and takes power_lock. */
-+static unsigned long dpu_comp_map_layers(struct dpu_ctrl *dctrl,
-+					 struct comp_setup_info *comp_info)
++static long dpu_comp_map_layers(struct dpu_ctrl *dctrl, struct comp_setup_info *comp_info)
 +{
 +	struct ingenicfb_lay_cfg *lay_cfg = comp_info->frm_cfg.lay_cfg;
-+	unsigned long tlba = 0;
-+	int j;
++	long tlba = 0;
++	int j, ret;
 +
 +	for (j = 0; j < DPU_SUPPORT_MAX_LAYERS; j++) {
 +		struct ingenicfb_lay_cfg *layer = &lay_cfg[j];
-+		unsigned long table = 0;
-+		unsigned int size;
++		long table = 0;
++		unsigned int size, depth;
 +
 +		if (!layer->lay_en || !layer->tlb_en)
 +			continue;
++		depth = _format_depth_in_bytes(layer->format);
 +		if (layer->addr[0]) {
-+			size = _stride_in_bytes(layer->stride, layer->format) * layer->source_h;
++			if (check_mul_overflow(layer->stride, depth, &size) ||
++			    check_mul_overflow(size, layer->source_h, &size))
++				return -EOVERFLOW;
 +			table = dmmu_map(dctrl->dev, layer->addr[0], size);
++			if (table < 0)
++				return table;
 +		}
 +		if (layer->uv_addr[0]) {
-+			size = _stride_in_bytes(layer->uv_stride, layer->format) * layer->source_h / 2;
-+			table = dmmu_map(dctrl->dev, layer->uv_addr[0], size);
++			if (check_mul_overflow(layer->uv_stride, depth, &size) ||
++			    check_mul_overflow(size, layer->source_h, &size))
++				return -EOVERFLOW;
++			table = dmmu_map(dctrl->dev, layer->uv_addr[0], size / 2);
++			if (table < 0)
++				return table;
 +		}
-+		if (!table) {
-+			layer->lay_en = 0;
-+			continue;
-+		}
++		if (!table)
++			return -EINVAL;
 +		tlba = table;
 +	}
 +
-+	if (tlba && READ_ONCE(dctrl->tlba) != tlba)
-+		dmmu_register_mm_notifier(&dctrl->dmn);
++	if (tlba && READ_ONCE(dctrl->tlba) != tlba) {
++		ret = dmmu_register_mm_notifier(&dctrl->dmn);
++		if (ret)
++			return ret;
++	}
 +	return tlba;
 +}
 +#endif
@@ -55348,11 +55333,13 @@ index 0000000000000000000000000000000000000000..e8ad019f1827c7bf0fe4934b247eeee3
 +{
 +	int ret;
 +#ifdef CONFIG_MMU_NOTIFIER
-+	unsigned long tlba;
++	long tlba;
 +
 +	if (!READ_ONCE(dctrl->clocks_enabled))
 +		return -EBUSY;
 +	tlba = dpu_comp_map_layers(dctrl, comp_info);
++	if (tlba < 0)
++		return tlba;
 +#endif
 +
 +	ret = dpu_ctrl_lock_active(dctrl);
