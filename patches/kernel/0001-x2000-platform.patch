@@ -53382,10 +53382,10 @@ index 0000000000000000000000000000000000000000..c4c1fb77ca9fb0b9cc8276beace29139
 +
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9d38a52e3
+index 0000000000000000000000000000000000000000..9647a5417f57afd835d006777c26d7844bf82da6
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c
-@@ -0,0 +1,2409 @@
+@@ -0,0 +1,2474 @@
 +#include <linux/module.h>
 +#include <linux/kernel.h>
 +#include <linux/errno.h>
@@ -54748,8 +54748,23 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +	return 0;
 +}
 +
++int dpu_ctrl_lock_active(struct dpu_ctrl *dctrl)
++{
++	mutex_lock(&dctrl->power_lock);
++	if (!dctrl->clocks_enabled) {
++		mutex_unlock(&dctrl->power_lock);
++		return -EBUSY;
++	}
++
++	return 0;
++}
++
 +int dpu_ctrl_rdma_change(struct dpu_ctrl *dctrl, int frame)
 +{
++	lockdep_assert_held(&dctrl->power_lock);
++	if (!dctrl->work_in_rdma)
++		return -ENODEV;
++
 +	/* TODO: 可能改变的内容，包括格式，大小等。这里只是切换frame, 什么时候真正切换还不一定.*/
 +
 +	/*如果此时正处于直通显示, 需要停止直通，切换到rdma通道.*/
@@ -54777,7 +54792,7 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +	return 0;
 +}
 +
-+int dpu_ctrl_rdma_stop(struct dpu_ctrl *dctrl, enum stop_mode mode)
++static int dpu_ctrl_rdma_stop(struct dpu_ctrl *dctrl, enum stop_mode mode)
 +{
 +	int ret = 0;
 +
@@ -54879,23 +54894,17 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +
 +	return 0;
 +}
++static int dpu_ctrl_comp_setup(struct dpu_ctrl *dctrl, struct comp_setup_info *comp_info);
++static int dpu_ctrl_comp_start(struct dpu_ctrl *dctrl, int block);
++
 +#ifdef CONFIG_MMU_NOTIFIER
 +static int dpu_dmmu_mm_release(void *data)
 +{
 +	struct dpu_ctrl *dctrl = (struct dpu_ctrl *)data;
-+	struct comp_setup_info setup_info;
-+	// TODO: add lock.
++	struct ingenicfb_lay_cfg *lay_cfg = dctrl->comp_info.frm_cfg.lay_cfg;
++	int j;
 +
-+	struct ingenicfb_frm_cfg *frm_cfg = NULL;
-+	struct ingenicfb_lay_cfg *lay_cfg = NULL;
-+	int j = 0;
-+	/*关闭所有的使用TLB的Layer.*/
-+
-+	memcpy(&setup_info, &dctrl->comp_info, sizeof(struct comp_setup_info));
-+
-+	frm_cfg = &setup_info.frm_cfg;
-+	lay_cfg = frm_cfg->lay_cfg;
-+
++	mutex_lock(&dctrl->power_lock);
 +	for (j = 0; j < DPU_SUPPORT_MAX_LAYERS; j++) {
 +		if (lay_cfg[j].tlb_en) {
 +			lay_cfg[j].tlb_en = 0;
@@ -54903,12 +54912,12 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +		}
 +	}
 +
-+	if (likely(dctrl->tlba)) {
-+		dctrl->tlba = 0;
++	WRITE_ONCE(dctrl->tlba, 0);
++	if (dctrl->clocks_enabled) {
++		dpu_ctrl_comp_setup(dctrl, &dctrl->comp_info);
++		dpu_ctrl_comp_start(dctrl, 0);
 +	}
-+
-+	dpu_ctrl_comp_setup(dctrl, &setup_info);
-+	dpu_ctrl_comp_start(dctrl, 0);
++	mutex_unlock(&dctrl->power_lock);
 +
 +	return 0;
 +
@@ -54917,6 +54926,41 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +static struct dmmu_mm_ops dpu_dmmu_mm_ops = {
 +	.mm_release = dpu_dmmu_mm_release,
 +};
++
++/* The DMMU release callback holds its handle lock and takes power_lock. */
++static unsigned long dpu_comp_map_layers(struct dpu_ctrl *dctrl,
++					 struct comp_setup_info *comp_info)
++{
++	struct ingenicfb_lay_cfg *lay_cfg = comp_info->frm_cfg.lay_cfg;
++	unsigned long tlba = 0;
++	int j;
++
++	for (j = 0; j < DPU_SUPPORT_MAX_LAYERS; j++) {
++		struct ingenicfb_lay_cfg *layer = &lay_cfg[j];
++		unsigned long table = 0;
++		unsigned int size;
++
++		if (!layer->lay_en || !layer->tlb_en)
++			continue;
++		if (layer->addr[0]) {
++			size = _stride_in_bytes(layer->stride, layer->format) * layer->source_h;
++			table = dmmu_map(dctrl->dev, layer->addr[0], size);
++		}
++		if (layer->uv_addr[0]) {
++			size = _stride_in_bytes(layer->uv_stride, layer->format) * layer->source_h / 2;
++			table = dmmu_map(dctrl->dev, layer->uv_addr[0], size);
++		}
++		if (!table) {
++			layer->lay_en = 0;
++			continue;
++		}
++		tlba = table;
++	}
++
++	if (tlba && READ_ONCE(dctrl->tlba) != tlba)
++		dmmu_register_mm_notifier(&dctrl->dmn);
++	return tlba;
++}
 +#endif
 +
 +static int dpu_comp_layerdesc_setup(struct dpu_ctrl *dctrl, struct comp_setup_info *comp_info)
@@ -55026,46 +55070,6 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +			unsigned int start_addr = lay_cfg[j].addr[0];
 +			unsigned int start_uvaddr = lay_cfg[j].uv_addr[0];
 +
-+#ifdef CONFIG_MMU_NOTIFIER
-+			if (lay_cfg[j].tlb_en) {
-+
-+				unsigned int size = 0;
-+				unsigned int uv_size = 0;
-+				unsigned int tlba;
-+				size = _stride_in_bytes(lay_cfg[j].stride, lay_cfg[j].format) * lay_cfg[j].source_h;
-+				uv_size = _stride_in_bytes(lay_cfg[j].uv_stride, lay_cfg[j].format) * lay_cfg[j].source_h / 2;
-+
-+				if (start_addr) {
-+					tlba = dmmu_map(dctrl->dev, start_addr, size);
-+				}
-+
-+				if (start_uvaddr) {
-+					tlba = dmmu_map(dctrl->dev, start_uvaddr, uv_size);
-+				}
-+
-+				if (tlba == 0) {
-+					dev_info(dctrl->dev, "%d dmmu map get 0, disable this layer \n", j);
-+					lay_cfg[j].lay_en = 0;
-+					dctrl->layerdesc[next_frame][j]->LayerScale.b.target_width = lay_cfg[j].scale_w = 0;
-+					dctrl->layerdesc[next_frame][j]->LayerScale.b.target_height = lay_cfg[j].scale_h = 0;
-+					dctrl->layerdesc[next_frame][j]->layerresizecoef_x = 0;
-+					dctrl->layerdesc[next_frame][j]->layerresizecoef_y = 0;
-+					lay_cfg[j].lay_scale_en = 0;
-+					lay_cfg[j].tlb_en = 0;
-+					continue;
-+				}
-+
-+				if (dctrl->tlba != tlba) {
-+					dev_info(dctrl->dev, "setting dpu tlb address from [%x] to [%x]\n", dctrl->tlba, tlba);
-+					dctrl->tlba = tlba;
-+					dctrl->dmn.dev = dctrl->dev;
-+					dctrl->dmn.data = dctrl;
-+					dctrl->dmn.ops = &dpu_dmmu_mm_ops;
-+					dmmu_register_mm_notifier(&dctrl->dmn);
-+				}
-+			}
-+#endif
-+
 +			start_addr += lay_cfg[j].src_crop_y * _stride_in_bytes(lay_cfg[j].stride, lay_cfg[j].format)
 +			              + lay_cfg[j].src_crop_x * _format_depth_in_bytes(lay_cfg[j].format);
 +
@@ -55081,7 +55085,7 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +	return 0;
 +}
 +
-+int dpu_ctrl_comp_setup(struct dpu_ctrl *dctrl, struct comp_setup_info *comp_info)
++static int dpu_ctrl_comp_setup(struct dpu_ctrl *dctrl, struct comp_setup_info *comp_info)
 +{
 +	struct ingenicfb_frm_cfg *frm_cfg = &comp_info->frm_cfg;
 +	struct wback_cfg *wback_info    = &frm_cfg->wback_info;
@@ -55128,7 +55132,8 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +
 +	//dump_comp_desc(dctrl);
 +
-+	memcpy(&dctrl->comp_info, comp_info, sizeof(struct comp_setup_info));
++	if (comp_info != &dctrl->comp_info)
++		dctrl->comp_info = *comp_info;
 +
 +	/*Only Composer Need CSC settings.*/
 +	dctrl->csc_mode = CSC_MODE_1;
@@ -55167,6 +55172,11 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +	reg_write(dctrl, DC_FRM_CFG_CTRL, DC_FRM_START);
 +	dctrl->comp_stopped = 0;    //
 +	ret = wait_event_interruptible_timeout(dctrl->wq, dctrl->wback_end == 1, msecs_to_jiffies(3000));
++#ifdef CONFIG_VIDEO_INGENIC_ROTATE
++	mutex_unlock(&rot_dpu_mutex);
++#endif
++	if (ret < 0)
++		return ret;
 +	if (ret == 0) {
 +		dev_err(dctrl->dev, "wait for wback timeout!\n");
 +		return -ETIMEDOUT;
@@ -55174,10 +55184,6 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +	ktime_get_real_ts64(&time_end);
 +	interval_in_us = timeval_sub_to_us(time_end, time_start);
 +	interval_in_ms = interval_in_us / 1000;
-+
-+#ifdef CONFIG_VIDEO_INGENIC_ROTATE
-+	mutex_unlock(&rot_dpu_mutex);
-+#endif
 +
 +	//  printk("composer cost %d us -- %dms\n", interval_in_us, interval_in_ms);
 +
@@ -55229,7 +55235,7 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +	}
 +}
 +#endif
-+int dpu_ctrl_comp_start(struct dpu_ctrl *dctrl, int block)
++static int dpu_ctrl_comp_start(struct dpu_ctrl *dctrl, int block)
 +{
 +	struct comp_setup_info *comp_info = &dctrl->comp_info;
 +	int ret = 0;
@@ -55334,7 +55340,34 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +	return ret;
 +}
 +
-+int dpu_ctrl_comp_stop(struct dpu_ctrl *dctrl, enum stop_mode mode)
++int dpu_ctrl_comp_submit(struct dpu_ctrl *dctrl, struct comp_setup_info *comp_info,
++			 int block)
++{
++	int ret;
++#ifdef CONFIG_MMU_NOTIFIER
++	unsigned long tlba;
++
++	if (!READ_ONCE(dctrl->clocks_enabled))
++		return -EBUSY;
++	tlba = dpu_comp_map_layers(dctrl, comp_info);
++#endif
++
++	ret = dpu_ctrl_lock_active(dctrl);
++	if (ret)
++		return ret;
++#ifdef CONFIG_MMU_NOTIFIER
++	if (tlba)
++		WRITE_ONCE(dctrl->tlba, tlba);
++#endif
++	ret = dpu_ctrl_comp_setup(dctrl, comp_info);
++	if (!ret)
++		ret = dpu_ctrl_comp_start(dctrl, block);
++	mutex_unlock(&dctrl->power_lock);
++
++	return ret;
++}
++
++static int dpu_ctrl_comp_stop_locked(struct dpu_ctrl *dctrl, enum stop_mode mode)
 +{
 +	struct ingenicfb_framedesc **framedesc = dctrl->framedesc;
 +	int ret = 0;
@@ -55367,6 +55400,17 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +	dctrl->comp_fps = 0;
 +
 +	return ret > 0 ? 0 : -EINVAL;
++}
++
++int dpu_ctrl_comp_stop(struct dpu_ctrl *dctrl, enum stop_mode mode)
++{
++	int ret = 0;
++
++	mutex_lock(&dctrl->power_lock);
++	if (dctrl->clocks_enabled)
++		ret = dpu_ctrl_comp_stop_locked(dctrl, mode);
++	mutex_unlock(&dctrl->power_lock);
++	return ret;
 +}
 +
 +/* 1. slcd/tft 接口初始化.
@@ -55533,16 +55577,15 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +
 +int dpu_ctrl_try_rdma_release(struct dpu_ctrl *dctrl)
 +{
-+	unsigned int stat = reg_read(dctrl, DC_ST);
-+	int ret = 0;
-+	/*如果当前rdma没有使用，可以尝试释放rdma申请的dma描述符资源，成功返回0.*/
-+	if ((dctrl->srd_stopped == 1) || !(stat & DC_SRD_WORKING)) {
-+		dpu_ctrl_release_rdma_desc(dctrl);
-+	} else {
-+		ret = -EBUSY;
-+	}
++	lockdep_assert_held(&dctrl->power_lock);
++	if (!dctrl->work_in_rdma)
++		return -ENODEV;
++	if (reg_read(dctrl, DC_ST) & DC_SRD_WORKING)
++		return -EBUSY;
 +
-+	return ret;
++	dpu_ctrl_release_rdma_desc(dctrl);
++	dctrl->work_in_rdma = false;
++	return 0;
 +}
 +
 +/*
@@ -55559,6 +55602,11 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +	spin_lock_init(&dctrl->irq_lock);
 +	mutex_init(&dctrl->power_lock);
 +	init_waitqueue_head(&dctrl->wq);
++#ifdef CONFIG_MMU_NOTIFIER
++	dctrl->dmn.dev = dev;
++	dctrl->dmn.data = dctrl;
++	dctrl->dmn.ops = &dpu_dmmu_mm_ops;
++#endif
 +
 +	/* The panel can finish probe after the platform driver has bound. */
 +	if (!devres_open_group(dev, dctrl, GFP_KERNEL))
@@ -55613,7 +55661,7 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +	}
 +
 +	dpu_ctrl_rdma_stop(dctrl, QCK_STOP);
-+	dpu_ctrl_comp_stop(dctrl, QCK_STOP);
++	dpu_ctrl_comp_stop_locked(dctrl, QCK_STOP);
 +
 +	sprintf(dctrl->irq_name, "lcdc%d", dctrl->pdev->id);
 +	ret = devm_request_irq(dev, dctrl->irq, dpu_ctrl_irq_handler, 0,
@@ -55657,7 +55705,7 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +		dctrl->dsi_sysfs_created = !mipi_dsi_sysfs_init(dctrl);
 +	}
 +
-+	dctrl->clocks_enabled = true;
++	WRITE_ONCE(dctrl->clocks_enabled, true);
 +	devres_close_group(dev, dctrl);
 +	dev_info(dev, "dpu_ctrl_init success\n");
 +	return 0;
@@ -55693,32 +55741,30 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +	if (dctrl->clocks_enabled) {
 +		reg_write(dctrl, DC_INTC, 0);
 +		dpu_ctrl_rdma_stop(dctrl, QCK_STOP);
-+		dpu_ctrl_comp_stop(dctrl, QCK_STOP);
++		dpu_ctrl_comp_stop_locked(dctrl, QCK_STOP);
 +	}
 +	devm_free_irq(dev, dctrl->irq, dctrl);
 +
 +	if (dctrl->clocks_enabled) {
 +		clk_disable_unprepare(dctrl->pclk);
 +		clk_disable_unprepare(dctrl->clk);
-+		dctrl->clocks_enabled = false;
++		WRITE_ONCE(dctrl->clocks_enabled, false);
 +	}
 +	mutex_unlock(&dctrl->power_lock);
 +	iounmap(dctrl->base);
 +	devres_release_group(dev, dctrl);
 +}
 +
-+int dpu_ctrl_suspend(struct dpu_ctrl *dctrl)
++static void dpu_ctrl_suspend_locked(struct dpu_ctrl *dctrl)
 +{
-+	int ret = 0;
++	int ret;
 +
-+	mutex_lock(&dctrl->power_lock);
 +	if (!dctrl->clocks_enabled)
-+		goto out;
++		return;
 +
 +	if (dctrl->panel->lcd_type == LCD_TYPE_MIPI_SLCD || dctrl->panel->lcd_type == LCD_TYPE_MIPI_TFT) {
 +		dctrl->dsi->master_ops->set_blank_mode(dctrl->dsi, FB_BLANK_POWERDOWN);
 +	}
-+	//TODO: Lock??
 +	if (dctrl->chan == DATA_CH_RDMA) {
 +		if (dctrl->comp_info.out_mode == COMP_WRITE_BACK) {
 +			ret = wait_event_interruptible_timeout(dctrl->wq,
@@ -55729,34 +55775,39 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +		}
 +		dpu_ctrl_rdma_stop(dctrl, QCK_STOP);
 +	} else {
-+		dpu_ctrl_comp_stop(dctrl, QCK_STOP);
++		dpu_ctrl_comp_stop_locked(dctrl, QCK_STOP);
 +	}
 +
 +	reg_write(dctrl, DC_INTC, 0);
-+	synchronize_irq(dctrl->irq);
++	disable_irq(dctrl->irq);
 +	clk_disable_unprepare(dctrl->clk);
 +	clk_disable_unprepare(dctrl->pclk);
-+	dctrl->clocks_enabled = false;
-+out:
++	WRITE_ONCE(dctrl->clocks_enabled, false);
++}
++
++int dpu_ctrl_suspend(struct dpu_ctrl *dctrl)
++{
++	mutex_lock(&dctrl->power_lock);
++	dpu_ctrl_suspend_locked(dctrl);
 +	mutex_unlock(&dctrl->power_lock);
 +	return 0;
 +}
 +
-+int dpu_ctrl_resume(struct dpu_ctrl *dctrl)
++static int dpu_ctrl_resume_locked(struct dpu_ctrl *dctrl)
 +{
-+	int ret = 0;
++	bool from_standby = !dctrl->clocks_enabled;
++	int ret;
 +
-+	mutex_lock(&dctrl->power_lock);
-+	if (!dctrl->clocks_enabled) {
++	if (from_standby) {
 +		ret = clk_prepare_enable(dctrl->pclk);
 +		if (ret)
-+			goto out;
++			return ret;
 +		ret = clk_prepare_enable(dctrl->clk);
 +		if (ret) {
 +			clk_disable_unprepare(dctrl->pclk);
-+			goto out;
++			return ret;
 +		}
-+		dctrl->clocks_enabled = true;
++		WRITE_ONCE(dctrl->clocks_enabled, true);
 +	}
 +
 +	/*!! dpu must not enabled before dsi UNBLANK.*/
@@ -55766,20 +55817,31 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +	}
 +
 +	dpu_ctrl_rdma_stop(dctrl, QCK_STOP);
-+	dpu_ctrl_comp_stop(dctrl, QCK_STOP);
++	dpu_ctrl_comp_stop_locked(dctrl, QCK_STOP);
 +
-+	//TODO: lock??
 +	dpu_ctrl_setup(dctrl);
++	if (from_standby)
++		enable_irq(dctrl->irq);
 +
 +	if (dctrl->chan == DATA_CH_RDMA) {
-+		dpu_ctrl_rdma_setup(dctrl, &dctrl->rdma_info);
-+		dpu_ctrl_rdma_start(dctrl);
++		if (dctrl->work_in_rdma) {
++			dpu_ctrl_rdma_setup(dctrl, &dctrl->rdma_info);
++			dpu_ctrl_rdma_start(dctrl);
++		}
 +	} else {
 +		dpu_ctrl_comp_setup(dctrl, &dctrl->comp_info);
 +		dpu_ctrl_comp_start(dctrl, 0);
 +	}
 +
-+out:
++	return 0;
++}
++
++int dpu_ctrl_resume(struct dpu_ctrl *dctrl)
++{
++	int ret;
++
++	mutex_lock(&dctrl->power_lock);
++	ret = dpu_ctrl_resume_locked(dctrl);
 +	mutex_unlock(&dctrl->power_lock);
 +	return ret;
 +}
@@ -55788,19 +55850,22 @@ index 0000000000000000000000000000000000000000..5e24516c0a308492ce330544dfc048f9
 +{
 +	struct dpu_ctrl *dctrl = container_of(work, struct dpu_ctrl, dsi_work);
 +	struct dsi_device *dsi = dctrl->dsi;
-+	if (atomic_read(&dsi->need_recovery)) {
-+		dpu_ctrl_suspend(dctrl);
-+		dpu_ctrl_resume(dctrl);
-+		atomic_set(&dsi->need_recovery, 0);
++
++	mutex_lock(&dctrl->power_lock);
++	if (atomic_read(&dsi->need_recovery) && dctrl->clocks_enabled) {
++		dpu_ctrl_suspend_locked(dctrl);
++		dpu_ctrl_resume_locked(dctrl);
 +	}
++	atomic_set(&dsi->need_recovery, 0);
++	mutex_unlock(&dctrl->power_lock);
 +}
 +
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.h b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..475b46ade6b13e74d78ee1612a49901cc50c27df
+index 0000000000000000000000000000000000000000..49a4d7e5a91df2bb98b4a24175d0023a8dd2497e
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.h
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,216 @@
 +#ifndef __DPU_CTRL_H__
 +#define __DPU_CTRL_H__
 +
@@ -55978,7 +56043,6 @@ index 0000000000000000000000000000000000000000..475b46ade6b13e74d78ee1612a49901c
 +	int rot_init;
 +	struct rot_cfg rot_cfg;
 +	struct dmmu_mm_notifier dmn;
-+	int blank;
 +	int lcd_type;
 +	struct work_struct dsi_work;
 +};
@@ -55988,16 +56052,16 @@ index 0000000000000000000000000000000000000000..475b46ade6b13e74d78ee1612a49901c
 +
 +int dpu_ctrl_suspend(struct dpu_ctrl *dctrl);
 +int dpu_ctrl_resume(struct dpu_ctrl *dctrl);
++int dpu_ctrl_lock_active(struct dpu_ctrl *dctrl);
 +
 +int dpu_ctrl_setup(struct dpu_ctrl *dctrl);
 +
 +int dpu_ctrl_rdma_setup(struct dpu_ctrl *dctrl, struct rdma_setup_info *rdma_info);
 +int dpu_ctrl_rdma_start(struct dpu_ctrl *dctrl);
-+int dpu_ctrl_rdma_stop(struct dpu_ctrl *dctrl, enum stop_mode mode);
 +int dpu_ctrl_rdma_change(struct dpu_ctrl *dctrl, int frame);
 +
-+int dpu_ctrl_comp_setup(struct dpu_ctrl *dctrl, struct comp_setup_info *comp_info);
-+int dpu_ctrl_comp_start(struct dpu_ctrl *dctrl, int block);
++int dpu_ctrl_comp_submit(struct dpu_ctrl *dctrl, struct comp_setup_info *comp_info,
++			 int block);
 +int dpu_ctrl_comp_stop(struct dpu_ctrl *dctrl, enum stop_mode mode);
 +int dpu_ctrl_try_rdma_release(struct dpu_ctrl *dctrl);
 +int ingenic_set_lvds_display_clk(struct dpu_ctrl *dctrl);
@@ -57152,10 +57216,10 @@ index 0000000000000000000000000000000000000000..44174350cd62031d56108bf44b675fef
 +#endif /* _DPU_REG_H_ */
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..f356f5285c1ac13ae42b4f86a755c59b34891e13
+index 0000000000000000000000000000000000000000..49a63468e2562a959f4ab761ef16b1779a252661
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer.c
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,124 @@
 +#include <linux/module.h>
 +#include <linux/kernel.h>
 +#include <linux/errno.h>
@@ -57264,14 +57328,7 @@ index 0000000000000000000000000000000000000000..f356f5285c1ac13ae42b4f86a755c59b
 +
 +int hw_composer_start(struct hw_composer_ctx *ctx)
 +{
-+	struct hw_composer_master *master = ctx->master;
-+	struct dpu_ctrl *dctrl = master->dctrl;
-+	int ret = 0;
-+
-+	ret = dpu_ctrl_comp_setup(dctrl, &ctx->comp_info);
-+	ret = dpu_ctrl_comp_start(dctrl, ctx->block);
-+
-+	return ret;
++	return dpu_ctrl_comp_submit(ctx->master->dctrl, &ctx->comp_info, ctx->block);
 +}
 +EXPORT_SYMBOL(hw_composer_start);
 +
@@ -57334,10 +57391,10 @@ index 0000000000000000000000000000000000000000..deb00b5da4df54e2f2172833438034e7
 +#endif
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_fb.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_fb.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..bd433210762ee6d7ff80745435e5e66c5b9b7746
+index 0000000000000000000000000000000000000000..d6fc7e86707565ba88be985cd4591f093987b50b
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_fb.c
-@@ -0,0 +1,860 @@
+@@ -0,0 +1,862 @@
 +#include <linux/module.h>
 +#include <linux/kernel.h>
 +#include <linux/errno.h>
@@ -57697,6 +57754,7 @@ index 0000000000000000000000000000000000000000..bd433210762ee6d7ff80745435e5e66c
 +	int layer = -1;
 +	int next_frm = 0;
 +	int i = 0;
++	int ret;
 +
 +	for (i = 0; i < DPU_SUPPORT_MAX_LAYERS; i++) {
 +		if (info == compfb->fbs[i]) {
@@ -57736,11 +57794,11 @@ index 0000000000000000000000000000000000000000..bd433210762ee6d7ff80745435e5e66c
 +
 +	/*更新comp_setup_info 并且启动 composer. */
 +	hw_composer_setup(compfb->comp_ctx, &compfb->comp_info);
-+	hw_composer_start(compfb->comp_ctx);
++	ret = hw_composer_start(compfb->comp_ctx);
 +
 +	hw_composer_unlock(compfb->comp_ctx);
 +
-+	return 0;
++	return ret;
 +}
 +
 +static int compfb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long arg)
@@ -58000,6 +58058,7 @@ index 0000000000000000000000000000000000000000..bd433210762ee6d7ff80745435e5e66c
 +
 +int hw_compfb_update(struct hw_compfb_device *compfb)
 +{
++	int ret;
 +
 +	hw_composer_lock(compfb->comp_ctx);
 +
@@ -58011,10 +58070,10 @@ index 0000000000000000000000000000000000000000..bd433210762ee6d7ff80745435e5e66c
 +	hw_compfb_update_comp_info(compfb);
 +
 +	hw_composer_setup(compfb->comp_ctx, &compfb->comp_info);
-+	hw_composer_start(compfb->comp_ctx);
++	ret = hw_composer_start(compfb->comp_ctx);
 +
 +	hw_composer_unlock(compfb->comp_ctx);
-+	return 0;
++	return ret;
 +}
 +
 +static int hw_compfb_export_layer(struct hw_compfb_device *compfb, int layer)
@@ -58286,10 +58345,10 @@ index 0000000000000000000000000000000000000000..1ef7571bf03fe20b186f4dd98c893369
 +#endif
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_v4l2.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_v4l2.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..70599491f47bea349805c29afaf65dcc4caff71c
+index 0000000000000000000000000000000000000000..04e06acc9d3a932d17da2dd71d5f721be6ec7380
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_v4l2.c
-@@ -0,0 +1,746 @@
+@@ -0,0 +1,747 @@
 +//v4l2_video.c --> export to v4l2 subsystem.
 +//support hw acc functions:
 +// CSC:
@@ -58889,6 +58948,7 @@ index 0000000000000000000000000000000000000000..70599491f47bea349805c29afaf65dcc
 +	struct ingenic_dpu_ctx *ctx = prv;
 +	struct ingenic_dpu_dev *dev = ctx->dpu_dev;
 +	struct vb2_v4l2_buffer *src, *dst;
++	enum vb2_buffer_state state;
 +
 +	src = v4l2_m2m_src_buf_remove(ctx->m2m_ctx);
 +	if (unlikely(src == NULL)) {
@@ -58904,11 +58964,11 @@ index 0000000000000000000000000000000000000000..70599491f47bea349805c29afaf65dcc
 +	hw_comp_v4l2_update_info(ctx, src, dst);
 +	hw_composer_setup(ctx->hw_comp, &ctx->comp_info);
 +
-+	hw_composer_start(ctx->hw_comp); //block compose.
++	state = hw_composer_start(ctx->hw_comp) ? VB2_BUF_STATE_ERROR : VB2_BUF_STATE_DONE;
 +	hw_composer_unlock(ctx->hw_comp);
 +
-+	v4l2_m2m_buf_done(src, VB2_BUF_STATE_DONE);
-+	v4l2_m2m_buf_done(dst, VB2_BUF_STATE_DONE);
++	v4l2_m2m_buf_done(src, state);
++	v4l2_m2m_buf_done(dst, state);
 +
 +	v4l2_m2m_job_finish(dev->m2m_dev, ctx->m2m_ctx);
 +}
@@ -60729,10 +60789,10 @@ index 0000000000000000000000000000000000000000..ab5f0f3db5814b3b1d7e092fb1f4ddb6
 +MODULE_LICENSE("GPL");
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..5df10ec4a55ac08fded647464cae39356b73345b
+index 0000000000000000000000000000000000000000..0264b761e3ff74b51529d880ec3781b7115430e2
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c
-@@ -0,0 +1,1164 @@
+@@ -0,0 +1,1179 @@
 +#ifdef CONFIG_SYSFS
 +
 +#include <linux/device.h>
@@ -60754,6 +60814,11 @@ index 0000000000000000000000000000000000000000..5df10ec4a55ac08fded647464cae3935
 +dump_lcd(struct device *dev, struct device_attribute *attr, char *buf)
 +{
 +	struct dpu_ctrl *dctrl = sysfs_get_dctrl(dev);
++	int ret;
++
++	ret = dpu_ctrl_lock_active(dctrl);
++	if (ret)
++		return ret;
 +
 +	dump_lcdc_registers(dctrl);
 +
@@ -60767,6 +60832,7 @@ index 0000000000000000000000000000000000000000..5df10ec4a55ac08fded647464cae3935
 +	dump_rot_registers();
 +#endif
 +
++	mutex_unlock(&dctrl->power_lock);
 +	return 0;
 +}
 +static ssize_t
@@ -61356,6 +61422,8 @@ index 0000000000000000000000000000000000000000..5df10ec4a55ac08fded647464cae3935
 +	int ret = 0;
 +
 +	ret = hw_compfb_update(compfb);
++	if (ret)
++		return ret;
 +
 +	return n;
 +}
@@ -61492,17 +61560,16 @@ index 0000000000000000000000000000000000000000..5df10ec4a55ac08fded647464cae3935
 +		return -EINVAL;
 +	}
 +
-+	ret = dpu_ctrl_try_rdma_release(dctrl);
-+	if (ret < 0) {
++	ret = dpu_ctrl_lock_active(dctrl);
++	if (ret)
 +		return ret;
-+	}
 +
-+#if 0
-+	unregister_framebuffer(fbdev->fb);
-+	framebuffer_release(fbdev->fb);
-+	fbdev->fb = NULL;
-+#endif
-+	ingenicfb_release_vidmem(fbdev);
++	ret = dpu_ctrl_try_rdma_release(dctrl);
++	if (!ret)
++		ingenicfb_release_vidmem(fbdev);
++	mutex_unlock(&dctrl->power_lock);
++	if (ret)
++		return ret;
 +	return n;
 +}
 +#ifdef CONFIG_SOC_X2600
@@ -61821,8 +61888,13 @@ index 0000000000000000000000000000000000000000..5df10ec4a55ac08fded647464cae3935
 +{
 +	struct dpu_ctrl *dctrl = sysfs_get_dctrl(dev);
 +	char *p = buf;
++	int ret;
 +
++	ret = dpu_ctrl_lock_active(dctrl);
++	if (ret)
++		return ret;
 +	p = dump_dsi_reg_to_buf(dctrl->dsi, buf);
++	mutex_unlock(&dctrl->power_lock);
 +
 +	return p - buf;
 +}
@@ -61831,15 +61903,15 @@ index 0000000000000000000000000000000000000000..5df10ec4a55ac08fded647464cae3935
 +query_status_show(struct device *dev, struct device_attribute *attr, char *buf)
 +{
 +	struct dpu_ctrl *dctrl = sysfs_get_dctrl(dev);
-+	char *p = buf;
++	int ret;
 +
-+	int ret = 0;
-+
++	ret = dpu_ctrl_lock_active(dctrl);
++	if (ret)
++		return ret;
 +	ret = mipi_dsi_lcd_query_status(dctrl->dsi);
++	mutex_unlock(&dctrl->power_lock);
 +
-+	p += sprintf(p, "%d\n", ret);
-+
-+	return p - buf;
++	return sysfs_emit(buf, "%d\n", ret);
 +}
 +
 +static ssize_t display_on_store(struct device *dev,
@@ -61853,9 +61925,12 @@ index 0000000000000000000000000000000000000000..5df10ec4a55ac08fded647464cae3935
 +
 +	en = simple_strtoul(s, NULL, 0);
 +
++	ret = dpu_ctrl_lock_active(dctrl);
++	if (ret)
++		return ret;
 +	ret = mipi_dsi_lcd_set_display_on(dctrl->dsi, en);
-+
-+	return n;
++	mutex_unlock(&dctrl->power_lock);
++	return ret < 0 ? ret : n;
 +}
 +
 +static DEVICE_ATTR(query_status, S_IRUGO | S_IWUSR, query_status_show, NULL);
