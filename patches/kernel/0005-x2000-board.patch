@@ -945,11 +945,169 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..5d90da1082fdb9dec2e9cf99fb0f9a30
  }
  
 diff --git a/module_drivers/drivers/rtc/rtc-ingenic.c b/module_drivers/drivers/rtc/rtc-ingenic.c
-index 2d1cd88edb5fbd1be2f8f01d1c22a63b7cf27f73..87bc51fbd3f56579e184a031afb0d00f080cbbfa 100644
+index 36b2b88fb6731bfc25c0f1d7fa1a4bb253b34f64..62f9fc7b3946e2f4fbfa1188fc5fb50fd19ceff6 100644
 --- a/module_drivers/drivers/rtc/rtc-ingenic.c
 +++ b/module_drivers/drivers/rtc/rtc-ingenic.c
-@@ -584,7 +584,7 @@ static int ingenic_rtc_probe(struct platform_device *pdev)
- 	return ret;
+@@ -177,7 +177,11 @@ static void ingenic_rtc_irq_work(struct work_struct *work)
+ 
+ static irqreturn_t ingenic_rtc_interrupt(int irq, void *dev_id)
+ {
+-	struct ingenic_rtc *rtc = (struct ingenic_rtc *)(dev_id);
++	struct ingenic_rtc *rtc = dev_id;
++
++	if (READ_ONCE(rtc->stopping))
++		return IRQ_NONE;
++
+ 	disable_irq_nosync(rtc->irq);
+ 	schedule_work(&rtc->work);
+ 	return IRQ_HANDLED;
+@@ -486,120 +490,87 @@ static const struct of_device_id ingenic_rtc_of_match[] = {
+ };
+ MODULE_DEVICE_TABLE(of, ingenic_rtc_of_match);
+ 
+-static int ingenic_rtc_probe(struct platform_device *pdev)
++static void ingenic_rtc_stop(void *data)
+ {
++	struct ingenic_rtc *rtc = data;
++
++	ingenic_rtc_clrl(rtc, RTC_RTCCR, RTCCR_1HZIE | RTCCR_AIE);
++}
+ 
++static void ingenic_rtc_release_wakeup(void *data)
++{
++	device_init_wakeup(data, false);
++}
++
++static int ingenic_rtc_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
+ 	struct ingenic_rtc *rtc;
+ 	struct clk *rtc_gate;
+ 	const struct of_device_id *dev_match;
+ 	int ret;
+ 
+-	rtc = kzalloc(sizeof(*rtc), GFP_KERNEL);
+-	if (!rtc) {
+-		ret = -ENOMEM;
+-		goto err_nomem;
+-	}
++	rtc = devm_kzalloc(dev, sizeof(*rtc), GFP_KERNEL);
++	if (!rtc)
++		return -ENOMEM;
++
+ 	mutex_init(&rtc->mutexlock);
+ 	mutex_init(&rtc->mutex_wr_lock);
++	INIT_WORK(&rtc->work, ingenic_rtc_irq_work);
+ 
+-	dev_match = of_match_node(ingenic_rtc_of_match, pdev->dev.of_node);
++	dev_match = of_match_node(ingenic_rtc_of_match, dev->of_node);
++	if (!dev_match)
++		return -ENODEV;
+ 	rtc->priv = (struct rtc_private *)dev_match->data;
+ 
+-	rtc_gate = devm_clk_get(&pdev->dev, "gate_rtc");
+-	if (IS_ERR(rtc_gate)) {
+-		dev_err(&pdev->dev, "cannot find RTC clock\n");
+-		ret = PTR_ERR(rtc_gate);
+-		goto err_mem;
+-	}
+-
+-	clk_prepare_enable(rtc_gate);
+-	clk_put(rtc_gate);
++	rtc_gate = devm_clk_get_enabled(dev, "gate_rtc");
++	if (IS_ERR(rtc_gate))
++		return dev_err_probe(dev, PTR_ERR(rtc_gate), "cannot enable RTC clock\n");
+ 
+ 	rtc->irq = platform_get_irq(pdev, 0);
+-	if (rtc->irq < 0) {
+-		dev_err(&pdev->dev, "no irq for rtc tick\n");
+-		ret = rtc->irq;
+-		goto err_nosrc;
+-	}
++	if (rtc->irq < 0)
++		return rtc->irq;
+ 
+-	rtc->res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+-	if (rtc->res == NULL) {
+-		dev_err(&pdev->dev, "failed to get memory region resource\n");
+-		ret = -ENXIO;
+-		goto err_nosrc;
+-	}
+-
+-	rtc->res = request_mem_region(rtc->res->start,
+-	                              rtc->res->end - rtc->res->start + 1, pdev->name);
+-	if (rtc->res == NULL) {
+-		dev_err(&pdev->dev, "failed to reserve memory region\n");
+-		ret = -EFAULT;
+-		goto err_mem;
+-	}
+-
+-	rtc->iomem = ioremap(rtc->res->start,
+-	                     rtc->res->end - rtc->res->start + 1);
+-	if (rtc->iomem == NULL) {
+-		dev_err(&pdev->dev, "failed ioremap()\n");
+-		ret = -EFAULT;
+-		goto err_nomap;
+-	}
++	rtc->iomem = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(rtc->iomem))
++		return PTR_ERR(rtc->iomem);
+ 
+ 	platform_set_drvdata(pdev, rtc);
+-	device_init_wakeup(&pdev->dev, 1);
++	ret = device_init_wakeup(dev, true);
++	if (ret)
++		return ret;
++	ret = devm_add_action_or_reset(dev, ingenic_rtc_release_wakeup, dev);
++	if (ret)
++		return ret;
+ 
+ 	ingenic_rtc_enable(rtc);
++	ret = devm_add_action_or_reset(dev, ingenic_rtc_stop, rtc);
++	if (ret)
++		return ret;
+ 
+-	rtc->rtc = devm_rtc_device_register(&pdev->dev, pdev->name,
+-	                                    &ingenic_rtc_ops, THIS_MODULE);
+-	if (IS_ERR(rtc->rtc)) {
+-		ret = PTR_ERR(rtc->rtc);
+-		dev_err(&pdev->dev, "Failed to register rtc device: %d\n", ret);
+-		goto err_unregister_rtc;
+-	}
+-
+-	INIT_WORK(&rtc->work, ingenic_rtc_irq_work);
++	rtc->rtc = devm_rtc_device_register(dev, pdev->name,
++					    &ingenic_rtc_ops, THIS_MODULE);
++	if (IS_ERR(rtc->rtc))
++		return dev_err_probe(dev, PTR_ERR(rtc->rtc), "cannot register RTC\n");
+ 
+-	ret = request_irq(rtc->irq, ingenic_rtc_interrupt,
+-	                  IRQF_TRIGGER_LOW | IRQF_SHARED,
+-	                  "rtc 1Hz and alarm", rtc);
+-	if (ret) {
+-		pr_debug("IRQ %d already in use.\n", rtc->irq);
+-		goto err_free_irq;
+-	}
++	ret = devm_request_irq(dev, rtc->irq, ingenic_rtc_interrupt,
++			       IRQF_TRIGGER_LOW | IRQF_SHARED,
++			       "rtc 1Hz and alarm", rtc);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot request RTC IRQ\n");
+ 
+ 	printk("ingenic RTC probe success \n");
+ 	return 0;
+-
+-err_free_irq:
+-	free_irq(rtc->irq, rtc);
+-err_unregister_rtc:
+-	iounmap(rtc->iomem);
+-err_nomap:
+-	release_mem_region(rtc->res->start, resource_size(rtc->res));
+-err_mem:
+-err_nosrc:
+-	kfree(rtc);
+-err_nomem:
+-	return ret;
  }
  
 -static int ingenic_rtc_remove(struct platform_device *pdev)
@@ -957,12 +1115,22 @@ index 2d1cd88edb5fbd1be2f8f01d1c22a63b7cf27f73..87bc51fbd3f56579e184a031afb0d00f
  {
  	struct ingenic_rtc *rtc = platform_get_drvdata(pdev);
  
-@@ -599,7 +599,7 @@ static int ingenic_rtc_remove(struct platform_device *pdev)
- 	release_resource(rtc->res);
- 	kfree(rtc);
- 	platform_set_drvdata(pdev, NULL);
+-	ingenic_rtc_writel(rtc, RTC_RTCCR, 0);
+-
+-	clk_disable(rtc->clk);
+-	clk_put(rtc->clk);
+-	rtc->clk = NULL;
+-
+-	free_irq(rtc->irq, rtc);
+-	iounmap(rtc->iomem);
+-	release_resource(rtc->res);
+-	kfree(rtc);
+-	platform_set_drvdata(pdev, NULL);
 -	return 0;
-+	return;
++	WRITE_ONCE(rtc->stopping, true);
++	synchronize_irq(rtc->irq);
++	/* Let queued work balance the IRQ disable before devres frees it. */
++	flush_work(&rtc->work);
  }
  
  #ifdef CONFIG_PM

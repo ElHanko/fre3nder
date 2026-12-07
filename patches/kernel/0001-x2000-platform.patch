@@ -47093,10 +47093,10 @@ index 0000000000000000000000000000000000000000..36b2b88fb6731bfc25c0f1d7fa1a4bb2
 +MODULE_ALIAS("platform:ingenic-rtc");
 diff --git a/module_drivers/drivers/rtc/rtc-ingenic.h b/module_drivers/drivers/rtc/rtc-ingenic.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9b7456fa649c8f192bf85207a50e315b1579ad08
+index 0000000000000000000000000000000000000000..df0649d0f9e42eb4df7bcbf27e3567042dac86f0
 --- /dev/null
 +++ b/module_drivers/drivers/rtc/rtc-ingenic.h
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,141 @@
 +/*
 + * ingenic RTC register definition
 + * Copyright (C) 2014 Ingenic Semiconductor Co., Ltd.
@@ -47219,14 +47219,13 @@ index 0000000000000000000000000000000000000000..9b7456fa649c8f192bf85207a50e315b
 +/*ingenic rtc device struct*/
 +struct ingenic_rtc {
 +	int irq;
-+	struct clk *clk;
 +	spinlock_t lock;
 +	spinlock_t rd_lock;
 +	spinlock_t wr_lock;
 +	void __iomem *iomem;
 +	struct mutex    mutexlock;
 +	struct mutex    mutex_wr_lock;
-+	struct resource *res;
++	bool stopping;
 +	struct work_struct work;
 +	struct rtc_device *rtc;
 +	struct rtc_time rtc_alarm;
