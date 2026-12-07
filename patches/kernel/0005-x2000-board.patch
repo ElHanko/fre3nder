@@ -2299,10 +2299,10 @@ index 69822206d0d4a10f027d667ba8dab05e38e4c4e3..809fc42dcfc6c6e4a7c83c9cf81aba49
  	return;
  }
 diff --git a/module_drivers/drivers/pwm/pwm-ingenic-v2.c b/module_drivers/drivers/pwm/pwm-ingenic-v2.c
-index fb5c928df9e6812a6e5ec034498183a19207e3ca..56c037cc7d9beab114a4833fe435d8ef2c041e92 100644
+index fb5c928df9e6812a6e5ec034498183a19207e3ca..c8cb8c755990bafbaa6991f5354de7d8b739b92b 100644
 --- a/module_drivers/drivers/pwm/pwm-ingenic-v2.c
 +++ b/module_drivers/drivers/pwm/pwm-ingenic-v2.c
-@@ -50,18 +50,13 @@
+@@ -50,22 +50,16 @@
  
  #define DE_WARNING  0
  
@@ -2322,16 +2322,151 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..56c037cc7d9beab114a4833fe435d8ef
  	struct clk *clk_pwm;
  	struct clk *clk_gate;
  	void __iomem    *iomem;
-@@ -407,7 +402,7 @@ static irqreturn_t ingenic_pwm_interrupt(int irq, void *dev_id)
+-	int init_level;
+ 	struct mutex mutex;
+ 	unsigned int output_mask;
+ 
+@@ -138,20 +132,6 @@ static void pwm_clk_config(struct ingenic_pwm_chip *chip, unsigned int channel,
+ 	}
+ }
+ 
+-static unsigned int pwm_get_prescale(struct ingenic_pwm_chip *chip, unsigned int channel)
+-{
+-	int tmp = 0;
+-	int prescale = 0;
+-	if (channel < 8) {
+-		tmp = pwm_readl(chip, PWM_CCFG0);
+-		prescale = tmp & (0xf << channel * 4);
+-	} else {
+-		tmp = pwm_readl(chip, PWM_CCFG1);
+-		prescale = tmp & (0xf << (channel - 8) * 4);
+-	}
+-	return prescale;
+-}
+-
+ static void pwm_enable_hw(struct ingenic_pwm_chip *chip, unsigned int channel)
+ {
+ 	int tmp = 0;
+@@ -407,79 +387,60 @@ static irqreturn_t ingenic_pwm_interrupt(int irq, void *dev_id)
  
  static inline struct ingenic_pwm_chip *to_ingenic_chip(struct pwm_chip *chip)
  {
 -	return container_of(chip, struct ingenic_pwm_chip, chip);
 +	return pwmchip_get_drvdata(chip);
++}
++
++static int ingenic_pwm_calc_waveform(struct ingenic_pwm_chip *chip,
++				     const struct pwm_state *state,
++				     unsigned int *high, unsigned int *low)
++{
++	unsigned int freq, clk_ns, period, duty;
++
++	if (!state->period || state->duty_cycle > state->period)
++		return -EINVAL;
++	if (state->period > NS_IN_HZ)
++		return -ERANGE;
++
++	freq = clk_get_rate(chip->clk_pwm) / (1U << PRESCALE);
++	if (!freq || freq > NS_IN_HZ)
++		return -ERANGE;
++	clk_ns = NS_IN_HZ / freq;
++	period = (unsigned int)state->period / clk_ns;
++	duty = (unsigned int)state->duty_cycle / clk_ns;
++	if (!period || duty > U16_MAX || period - duty > U16_MAX)
++		return -ERANGE;
++
++	if (state->polarity == PWM_POLARITY_NORMAL) {
++		*high = duty;
++		*low = period - duty;
++	} else {
++		*high = period - duty;
++		*low = duty;
++	}
++	return 0;
  }
  
  static int ingenic_pwm_config(struct pwm_chip *chip, struct pwm_device *pwm,
-@@ -506,7 +501,7 @@ static int ingenic_pwm_config(struct pwm_chip *chip, struct pwm_device *pwm,
+-                              int duty_ns, int period_ns)
++			      unsigned int high, unsigned int low,
++			      bool normal_polarity)
+ {
+ 	struct ingenic_pwm_chip *ingenic_pwm = to_ingenic_chip(chip);
+ 	int channel = pwm->hwpwm;
+-	unsigned int period = 0;
+-	unsigned int duty = 0;
+-	unsigned int pwm_freq = 0;
+-	unsigned int clk_in = 0;
+-	unsigned int prescale = 0;
+-	unsigned int tmp = 1;
+-	int i = 0;
++	int mode, i;
+ 	int update_flag = 1;
+-	int mode = 0;
+ 	void *dma_coherent;
+ 	dma_addr_t dma_coherent_handle;
+-	unsigned long long clk_ns = 1000000000ULL;
+ 
+ 	mutex_lock(&ingenic_pwm->mutex);
+-	if (duty_ns < 0 || duty_ns > period_ns) {
+-		pr_err("%s, duty_ns(%d)< 0 or duty_ns > period_ns(%d)\n", __func__, duty_ns, period_ns);
+-		mutex_unlock(&ingenic_pwm->mutex);
+-		return -EINVAL;
+-	}
+-
+-	if (period_ns > NS_IN_HZ || duty_ns > NS_IN_HZ) {
+-		mutex_unlock(&ingenic_pwm->mutex);
+-		return -ERANGE;
+-	}
+-
+-	/*select mode */
+ 	mode = ingenic_pwm->mode_sel[channel];
+-
+-	/*set prescale*/
+ 	pwm_clk_config(ingenic_pwm, channel, PRESCALE);
+-	clk_in = clk_get_rate(ingenic_pwm->clk_pwm);
+-	prescale = pwm_get_prescale(ingenic_pwm, channel);
+-
+-	for (i = 0; i < PRESCALE; i++) {
+-		tmp = 2 * tmp;
+-	}
+-
+-	pwm_freq = clk_in / tmp;
+-	do_div(clk_ns, pwm_freq);
+ 
+-	period = (period_ns / (unsigned int)clk_ns);
+-	printk("period=%d\n", period);
+-	//pwm_set_period_hw(ingenic_pwm, channel, period);
+-	duty = duty_ns / (unsigned int)clk_ns;
+-
+-	/*set init level*/
+-	if (ingenic_pwm->init_level == PWM_INIT_HIGH) {
+-		pwm_set_init_level(ingenic_pwm, channel, 1);
+-	} else if (ingenic_pwm->init_level == PWM_INIT_LOW) {
+-		pwm_set_init_level(ingenic_pwm, channel, 0);
+-	} else {
+-		pr_err("%s, pwm init level error\n", __func__);
++	pwm_set_init_level(ingenic_pwm, channel, normal_polarity);
++	if (mode == COMMON_MODE) {
++		pwm_waveform_high(ingenic_pwm, channel, high);
++		pwm_waveform_low(ingenic_pwm, channel, low);
+ 	}
+-
+-	printk("duty=%d level_init=%d low=%d\n", duty, ingenic_pwm->init_level, period - duty);
+-
+-	/*set waveform high_num and low_num*/
+-	if (COMMON_MODE == mode) {
+-		//*****************************test**(duty**period)**********
+-		pwm_waveform_high(ingenic_pwm, channel, duty);
+-		pwm_waveform_low(ingenic_pwm, channel, period - duty);
+-	}
+-
+-	/*Set the level state at the end of the waveform*/
+-	pwm_set_finish_level(ingenic_pwm, channel, 0);
++	pwm_set_finish_level(ingenic_pwm, channel, !normal_polarity);
+ 
+ 	/*pwm output enable*/
+ 	pwm_set_io_output_enable(ingenic_pwm, channel, 1);
+@@ -506,7 +467,7 @@ static int ingenic_pwm_config(struct pwm_chip *chip, struct pwm_device *pwm,
  	/*DMA mode related configuration*/
  	if (DMA_MODE == mode && update_flag) {
  
@@ -2340,7 +2475,31 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..56c037cc7d9beab114a4833fe435d8ef
  		//printk("--%s-------%d-dma_coherent = %x--dma_coherent_handle = %x---write value = %x----\n",__func__,__LINE__,(unsigned int)dma_coherent,dma_coherent_handle,(0x1111ffff));
  		dma_cache_wback_inv((unsigned int)dma_coherent, sizeof(int) * TRANS_LEN);
  		for (i = 0; i < TRANS_LEN; i++) {
-@@ -580,7 +575,7 @@ static void ingenic_pwm_disable(struct pwm_chip *chip, struct pwm_device *pwm)
+@@ -530,23 +491,6 @@ static int ingenic_pwm_config(struct pwm_chip *chip, struct pwm_device *pwm,
+ 	return 0;
+ }
+ 
+-static int ingenic_pwm_set_polarity(struct pwm_chip *chip, struct pwm_device *pwm,
+-                                    enum pwm_polarity polarity)
+-{
+-	struct ingenic_pwm_chip *ingenic_pwm = to_ingenic_chip(chip);
+-	int channel = pwm->hwpwm;
+-
+-	printk("%s: %d, polarity = %d\n", __func__, __LINE__, polarity);
+-	if (polarity == PWM_POLARITY_NORMAL) {
+-		pwm_set_init_level(ingenic_pwm, channel, PWM_INIT_HIGH);
+-	} else if (polarity == PWM_POLARITY_INVERSED) {
+-		pwm_set_init_level(ingenic_pwm, channel, PWM_INIT_LOW);
+-	} else {
+-		pr_err("%s, pwm init level error\n", __func__);
+-	}
+-	return 0;
+-}
+-
+ static int ingenic_pwm_enable(struct pwm_chip *chip, struct pwm_device *pwm)
+ {
+ 	struct ingenic_pwm_chip *ingenic_pwm = to_ingenic_chip(chip);
+@@ -580,7 +524,7 @@ static void ingenic_pwm_disable(struct pwm_chip *chip, struct pwm_device *pwm)
  	mutex_lock(&ingenic_pwm->mutex);
  	if (ingenic_pwm->mode_sel[channel] == DMA_MODE) {
  		pwm_dma_disable_hw(ingenic_pwm, channel);
@@ -2349,7 +2508,61 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..56c037cc7d9beab114a4833fe435d8ef
  	}
  
  	pwm_disable_hw(ingenic_pwm, channel);
-@@ -624,7 +619,6 @@ static int ingenic_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm,
+@@ -588,43 +532,40 @@ static void ingenic_pwm_disable(struct pwm_chip *chip, struct pwm_device *pwm)
+ }
+ 
+ static int ingenic_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm,
+-                             const struct pwm_state *state)
++			     const struct pwm_state *state)
+ {
+-	int err;
++	struct ingenic_pwm_chip *ingenic_pwm = to_ingenic_chip(chip);
+ 	bool enabled = pwm->state.enabled;
+-
+-	if (state->polarity != pwm->state.polarity) {
+-		if (enabled) {
+-			ingenic_pwm_disable(chip, pwm);
+-			enabled = false;
+-		}
+-
+-		err = ingenic_pwm_set_polarity(chip, pwm, state->polarity);
+-		if (err) {
+-			return err;
+-		}
+-	}
++	bool normal = state->polarity == PWM_POLARITY_NORMAL;
++	unsigned int high, low;
++	int err;
+ 
+ 	if (!state->enabled) {
+-		if (enabled) {
++		if (enabled)
+ 			ingenic_pwm_disable(chip, pwm);
+-		}
+ 		return 0;
+ 	}
+ 
+-	err = ingenic_pwm_config(chip, pwm, state->duty_cycle, state->period);
+-	if (err) {
++	err = ingenic_pwm_calc_waveform(ingenic_pwm, state, &high, &low);
++	if (err)
+ 		return err;
++
++	if (enabled && state->polarity != pwm->state.polarity) {
++		ingenic_pwm_disable(chip, pwm);
++		enabled = false;
+ 	}
+-	if (!enabled) {
++
++	err = ingenic_pwm_config(chip, pwm, high, low, normal);
++	if (err)
++		return err;
++	if (!enabled)
+ 		return ingenic_pwm_enable(chip, pwm);
+-	}
++
+ 	return 0;
+ }
  
  static const struct pwm_ops ingenic_pwm_ops = {
  	.apply = ingenic_pwm_apply,
@@ -2357,7 +2570,7 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..56c037cc7d9beab114a4833fe435d8ef
  };
  
  static ssize_t pwm_show_enable(struct device *dev, struct device_attribute *attr, char *buf)
-@@ -773,7 +767,7 @@ static ssize_t pwm_show_requested_channel(struct device *dev, struct device_attr
+@@ -773,7 +714,7 @@ static ssize_t pwm_show_requested_channel(struct device *dev, struct device_attr
  	int ret = 0;
  
  	for (i = 0; i < INGENIC_PWM_NUM ; i++) {
@@ -2366,7 +2579,7 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..56c037cc7d9beab114a4833fe435d8ef
  			ret += sprintf(buf + ret, "ch: %02d requested\n", i);
  		} else {
  			ret += sprintf(buf + ret, "ch: %02d unrequested\n", i);
-@@ -790,123 +784,84 @@ static struct device_attribute pwm_device_attributes[] = {
+@@ -790,123 +731,83 @@ static struct device_attribute pwm_device_attributes[] = {
  	__ATTR(channels, S_IRUGO, pwm_show_requested_channel, NULL),
  };
  
@@ -2441,17 +2654,6 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..56c037cc7d9beab114a4833fe435d8ef
 -			dev_err(&pdev->dev, "enable pwm clock gate failed!\n");
 -		}
 -	}
--
--	if (chip->clk_pwm) {
--		ret = clk_set_rate(chip->clk_pwm, DEFAULT_PWM_CLK_RATE);
--		if (ret) {
--			dev_err(&pdev->dev, "set pwm clock rate failed!\n");
--		}
--		ret = clk_prepare_enable(chip->clk_pwm);
--		if (ret) {
--			dev_err(&pdev->dev, "enable pwm clock failed!\n");
--		}
--	}
 +	if (chip->irq < 0)
 +		return chip->irq;
 +
@@ -2473,33 +2675,43 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..56c037cc7d9beab114a4833fe435d8ef
 +	if (ret)
 +		return ret;
  
+-	if (chip->clk_pwm) {
+-		ret = clk_set_rate(chip->clk_pwm, DEFAULT_PWM_CLK_RATE);
+-		if (ret) {
+-			dev_err(&pdev->dev, "set pwm clock rate failed!\n");
+-		}
+-		ret = clk_prepare_enable(chip->clk_pwm);
+-		if (ret) {
+-			dev_err(&pdev->dev, "enable pwm clock failed!\n");
+-		}
+-	}
++	chip->chip->ops = &ingenic_pwm_ops;
++	mutex_init(&chip->mutex);
+ 
 -	chip->chip.dev = &pdev->dev;
 -	chip->chip.ops = &ingenic_pwm_ops;
 -	chip->chip.base = 0;
 -	chip->chip.npwm = INGENIC_PWM_NUM;
-+	chip->chip->ops = &ingenic_pwm_ops;
- 	chip->init_level = PWM_INIT_HIGH;
-+	mutex_init(&chip->mutex);
- 
--	ret = pwmchip_add(&chip->chip);
--	if (ret < 0) {
--		devm_kfree(&pdev->dev, chip);
--		return ret;
--	}
+-	chip->init_level = PWM_INIT_HIGH;
 +	ret = devm_request_irq(dev, chip->irq, ingenic_pwm_interrupt,
 +			       IRQF_SHARED | IRQF_TRIGGER_LOW, "pwm-interrupt", chip);
 +	if (ret)
 +		return dev_err_probe(dev, ret, "cannot request PWM IRQ\n");
  
+-	ret = pwmchip_add(&chip->chip);
+-	if (ret < 0) {
+-		devm_kfree(&pdev->dev, chip);
++	ret = devm_pwmchip_add(dev, chip->chip);
++	if (ret)
+ 		return ret;
+-	}
+-
 -	ret = request_irq(chip->irq, ingenic_pwm_interrupt,
 -	                  IRQF_SHARED | IRQF_TRIGGER_LOW, "pwm-interrupt", chip);
 -	if (ret) {
 -		dev_err(&pdev->dev, "request_irq failed !! %d-\n", chip->irq);
 -		goto err_no_iomap;
 -	}
-+	ret = devm_pwmchip_add(dev, chip->chip);
-+	if (ret)
-+		return ret;
  
  	platform_set_drvdata(pdev, chip);
 -	mutex_init(&chip->mutex);
@@ -2545,7 +2757,7 @@ index fb5c928df9e6812a6e5ec034498183a19207e3ca..56c037cc7d9beab114a4833fe435d8ef
  }
  
  static const struct of_device_id ingenic_pwm_matches[] = {
-@@ -918,25 +873,6 @@ static const struct of_device_id ingenic_pwm_matches[] = {
+@@ -918,25 +819,6 @@ static const struct of_device_id ingenic_pwm_matches[] = {
  #ifdef CONFIG_PM_SLEEP
  static int ingenic_pwm_suspend(struct device *dev)
  {
