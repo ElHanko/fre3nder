@@ -57392,10 +57392,10 @@ index 0000000000000000000000000000000000000000..deb00b5da4df54e2f2172833438034e7
 +#endif
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_fb.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_fb.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc3dfda9c2
+index 0000000000000000000000000000000000000000..55d2bb456c3c2d808920b191d692fafabccc417d
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_fb.c
-@@ -0,0 +1,863 @@
+@@ -0,0 +1,914 @@
 +#include <linux/module.h>
 +#include <linux/kernel.h>
 +#include <linux/errno.h>
@@ -57423,8 +57423,10 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +#include "dpu_reg.h"
 +#include "hw_composer.h"
 +#include "hw_composer_fb.h"
++#include "../include/ingenicfb.h"
 +
 +#include <libdmmu.h>
++#include <linux/overflow.h>
 +
 +static int hw_compfb_update_vidmem(struct hw_compfb_device *compfb);
 +
@@ -57590,6 +57592,10 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +
 +static int compfb_open(struct fb_info *info, int user)
 +{
++	struct hw_compfb_device *compfb = info->par;
++
++	if (user && !READ_ONCE(compfb->exported))
++		return -ENODEV;
 +	return 0;
 +}
 +static int compfb_release(struct fb_info *info, int user)
@@ -57624,7 +57630,7 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +	struct ingenicfb_frm_cfg *frm_cfg = &info->frm_cfg;
 +	struct ingenicfb_lay_cfg *lay_cfg = &frm_cfg->lay_cfg[layer];
 +
-+	int nframes = info->layer_frames[layer];
++	int nframes = min(info->layer_frames[layer], CONFIG_FB_INGENIC_NR_FRAMES);
 +
 +	var->xres = lay_cfg->source_w;
 +	var->yres = lay_cfg->source_h;
@@ -57757,6 +57763,15 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +	int i = 0;
 +	int ret;
 +
++	if (var->xoffset || !var->yres)
++		return -EINVAL;
++
++	mutex_lock(&compfb->comp_master->lock);
++	if (!compfb->exported) {
++		ret = -ENODEV;
++		goto unlock;
++	}
++
 +	for (i = 0; i < DPU_SUPPORT_MAX_LAYERS; i++) {
 +		if (info == compfb->fbs[i]) {
 +			layer = i;
@@ -57764,30 +57779,15 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +		}
 +	}
 +
-+	if (var->xoffset != 0 || layer < 0) {
-+		return -EINVAL;
-+	}
-+
-+	hw_composer_lock(compfb->comp_ctx);
-+	/*可能和unexport产生冲突，当comp_ctx被释放时，此时应该返回非法.*/
-+	if (!compfb->comp_ctx) {
-+		hw_composer_unlock(compfb->comp_ctx);
-+		return -EINVAL;
-+	}
-+
 +	next_frm = var->yoffset / var->yres;
-+
-+	/*更新lay_cfg信息.*/
-+	/*修改layer信息，需要加锁.*/
-+
-+	hw_compfb_update_vidmem(compfb);
-+
-+	if (compfb->vidmem_phys[layer][next_frm]) {
-+		lay_cfg[layer].addr[0] = compfb->vidmem_phys[layer][next_frm];
-+		lay_cfg[layer].uv_addr[0] = compfb->vidmem_phys[layer][next_frm] + lay_cfg[layer].stride * lay_cfg[layer].source_h;
-+	} else {
-+		dev_err(compfb->dev, "Error address for pan display!, please check\n");
++	if (layer < 0 || next_frm >= comp_info->layer_frames[layer]) {
++		ret = -EINVAL;
++		goto unlock;
 +	}
++
++	lay_cfg[layer].addr[0] = compfb->vidmem_phys[layer][next_frm];
++	lay_cfg[layer].uv_addr[0] = lay_cfg[layer].addr[0] +
++				   lay_cfg[layer].stride * lay_cfg[layer].source_h;
 +
 +#ifdef CONFIG_FB_USING_CACHABLE
 +	dma_cache_wback_inv(compfb->vidmem[layer][next_frm], compfb->comp_info.layer_framesize[layer]);
@@ -57797,9 +57797,18 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +	hw_composer_setup(compfb->comp_ctx, &compfb->comp_info);
 +	ret = hw_composer_start(compfb->comp_ctx);
 +
-+	hw_composer_unlock(compfb->comp_ctx);
-+
++unlock:
++	mutex_unlock(&compfb->comp_master->lock);
 +	return ret;
++}
++
++static int compfb_mmap(struct fb_info *info, struct vm_area_struct *vma)
++{
++	struct hw_compfb_device *compfb = info->par;
++
++	if (!READ_ONCE(compfb->exported))
++		return -ENODEV;
++	return ingenicfb_mmap(info, vma);
 +}
 +
 +static int compfb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long arg)
@@ -57830,7 +57839,7 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +	.fb_copyarea    = cfb_copyarea,
 +	.fb_imageblit   = cfb_imageblit,
 +	.fb_ioctl   = compfb_ioctl,
-+	.fb_mmap    = ingenicfb_mmap,
++	.fb_mmap    = compfb_mmap,
 +};
 +#if 0
 +static ssize_t
@@ -58001,7 +58010,7 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +	}
 +
 +	for (i = 0; i < DPU_SUPPORT_MAX_LAYERS; i++) {
-+		if (compfb->export_info.layer_exported[i] == 1) {
++		if (compfb->fbs[i] && info->layer_exported[i] == 1) {
 +
 +			/*update lay cfg.*/
 +			lay_cfg[i].color  = update_lay_cfg[i].color
@@ -58025,13 +58034,28 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +			lay_cfg[i].addr[0] = lay_cfg[i].addr[0] == 0 ? compfb->vidmem_phys[i][0] : lay_cfg[i].addr[0];
 +			lay_cfg[i].uv_addr[0] = lay_cfg[i].addr[0] + lay_cfg[i].stride * lay_cfg[i].source_h;
 +		}
-+
++		if (!lay_cfg[i].addr[0])
++			lay_cfg[i].lay_en = 0;
 +	}
 +
 +	return 0;
 +}
 +
-+static int hw_compfb_update_fb_info(struct hw_compfb_device *compfb)
++static int hw_compfb_check_layer(struct export_info *info, int layer, size_t size)
++{
++	struct ingenicfb_lay_cfg *cfg = &info->frm_cfg.lay_cfg[layer];
++	int nframes = min(info->layer_frames[layer], CONFIG_FB_INGENIC_NR_FRAMES);
++	int color = info->layer_color_mode[layer];
++
++	if (nframes <= 0 || color < 0 || color >= ARRAY_SIZE(compfb_colormodes) ||
++	    !cfg->source_w || !cfg->source_h ||
++	    (u64)cfg->source_w * cfg->source_h > size / (4U * nframes))
++		return -EINVAL;
++
++	return 0;
++}
++
++static void hw_compfb_update_fb_info(struct hw_compfb_device *compfb)
 +{
 +	struct export_info *info = &compfb->export_info;
 +	int i;
@@ -58053,16 +58077,24 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +
 +		compfb->fbs[i]->fix.line_length = (compfb->fbs[i]->var.bits_per_pixel * compfb->fbs[i]->var.xres) >> 3;
 +	}
-+	return 0;
-+
 +}
 +
 +int hw_compfb_update(struct hw_compfb_device *compfb)
 +{
-+	int ret;
++	int i, ret;
++
++	guard(mutex)(&compfb->export_lock);
++	if (!compfb->exported)
++		return -ENODEV;
++	for (i = 0; i < DPU_SUPPORT_MAX_LAYERS; i++) {
++		if (!compfb->fbs[i])
++			continue;
++		ret = hw_compfb_check_layer(&compfb->export_info, i, compfb->vidmem_size[i]);
++		if (ret)
++			return ret;
++	}
 +
 +	hw_composer_lock(compfb->comp_ctx);
-+
 +	/*lock*/
 +	hw_compfb_update_fb_info(compfb);
 +
@@ -58077,41 +58109,37 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +	return ret;
 +}
 +
-+static int hw_compfb_export_layer(struct hw_compfb_device *compfb, int layer)
++static int hw_compfb_alloc_layer(struct hw_compfb_device *compfb, int layer)
 +{
 +	struct export_info *info = &compfb->export_info;
-+	struct ingenicfb_frm_cfg *frm_cfg = &info->frm_cfg;
-+	struct ingenicfb_lay_cfg *lay_cfg = &frm_cfg->lay_cfg[layer];
-+	int color_mode = lay_cfg->format;
-+	struct fb_info *fb_layer = NULL;
-+	unsigned int frame_size = info->layer_frame_size_w[layer] * info->layer_frame_size_h[layer] * 4; //TODO: rgb申请的buffer， 32bit 每个pixel, 对于nv12的只需要 w * h * 3 / 2. 能够节省很多空间.
++	int color_mode = info->layer_color_mode[layer];
++	int nframes = min(info->layer_frames[layer], CONFIG_FB_INGENIC_NR_FRAMES);
++	int width = info->layer_frame_size_w[layer];
++	int height = info->layer_frame_size_h[layer];
++	struct fb_info *fb_layer;
++	size_t pixels, buff_size;
++	int ret;
 +
-+	int nframes = info->layer_frames[layer];
-+	unsigned int buff_size = 0;
-+
-+	int ret = 0;
-+
-+	/*限制最大帧数，并且更新到export info.*/
-+	info->layer_frames[layer] = nframes = nframes > CONFIG_FB_INGENIC_NR_FRAMES ? CONFIG_FB_INGENIC_NR_FRAMES : nframes;
-+	buff_size = nframes * frame_size;
++	if (width <= 0 || height <= 0 || nframes <= 0)
++		return -EINVAL;
++	if (check_mul_overflow((size_t)width, (size_t)height, &pixels) ||
++	    check_mul_overflow(pixels, 4UL * nframes, &buff_size) ||
++	    buff_size > UINT_MAX - (PAGE_SIZE - 1))
++		return -EOVERFLOW;
++	ret = hw_compfb_check_layer(info, layer, buff_size);
++	if (ret)
++		return ret;
 +
 +	compfb->vidmem[layer][0] = dma_alloc_coherent(compfb->dev, buff_size, &compfb->vidmem_phys[layer][0], GFP_KERNEL);
-+
-+	if (compfb->vidmem[layer][0] == NULL) {
-+		dev_err(compfb->dev, "Failed to alloc vidmem for layer %d, buff_size: %d\n", layer, buff_size);
-+		//TODO error handle....
-+	}
++	if (!compfb->vidmem[layer][0])
++		return -ENOMEM;
 +	compfb->vidmem_size[layer] = buff_size;
 +
-+	compfb->fbs[layer] = framebuffer_alloc(sizeof(struct hw_compfb_device), compfb->dev);
-+	if (compfb->fbs[layer] == NULL) {
-+		dev_err(compfb->dev, "Failed to alloc framebuffer for layer: %d\n", layer);
++	fb_layer = framebuffer_alloc(0, compfb->dev);
++	if (!fb_layer)
 +		return -ENOMEM;
-+	}
-+
-+	compfb->fbs[layer]->par = compfb;
-+
-+	fb_layer = compfb->fbs[layer];
++	compfb->fbs[layer] = fb_layer;
++	fb_layer->par = compfb;
 +
 +	//fb_videomode_to_modelist(compfb->active_video_mode, 1, &fb_layer->modelist);
 +	compfb_videomode_to_var(&fb_layer->var, compfb->active_video_mode);
@@ -58132,12 +58160,7 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +	fb_layer->screen_size       = fb_layer->fix.line_length * fb_layer->var.yres;
 +	fb_layer->screen_base       = compfb->vidmem[layer][0];
 +	fb_layer->pseudo_palette    = compfb->pseudo_palette;
-+	ret = register_framebuffer(fb_layer);
-+	if (ret) {
-+		dev_err(compfb->dev, "Failed to register framebuffer layer : %d\n", layer);
-+	}
-+
-+	return ret;
++	return 0;
 +}
 +
 +static int hw_compfb_update_vidmem(struct hw_compfb_device *compfb)
@@ -58149,20 +58172,21 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +
 +	for (i = 0; i < DPU_SUPPORT_MAX_LAYERS; i++) {
 +		struct fb_info *fb_layer = compfb->fbs[i];
-+		int nframes = info->layer_frames[i];
-+		unsigned int layer_size = fb_layer->fix.line_length * fb_layer->var.yres;
++		int nframes = min(info->layer_frames[i], CONFIG_FB_INGENIC_NR_FRAMES);
++		unsigned int layer_size;
 +		unsigned char *vidmem = compfb->vidmem[i][0];
 +		unsigned int vidmem_phys = compfb->vidmem_phys[i][0];
 +
 +		if (!fb_layer) {
 +			continue;
 +		}
++		layer_size = fb_layer->fix.line_length * fb_layer->var.yres;
 +		for (j = 0; j < nframes; j++) {
 +			compfb->vidmem[i][j] = vidmem + j * layer_size;
 +			compfb->vidmem_phys[i][j] = vidmem_phys + j * layer_size;
 +		}
 +
-+		comp_info->layer_frames[i] = info->layer_frames[i];
++		comp_info->layer_frames[i] = nframes;
 +		comp_info->layer_framesize[i] = layer_size;
 +
 +	}
@@ -58170,81 +58194,107 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +	return 0;
 +}
 +
++static void hw_compfb_release_layers(struct hw_compfb_device *compfb)
++{
++	int i;
++
++	for (i = DPU_SUPPORT_MAX_LAYERS - 1; i >= 0; i--) {
++		if (compfb->fbs[i]) {
++			struct fb_info *fb = compfb->fbs[i];
++
++			if (compfb->registered_layers & BIT(i)) {
++				unregister_framebuffer(fb);
++				mutex_lock(&fb->mm_lock);
++				fb->fix.smem_len = 0;
++				mutex_unlock(&fb->mm_lock);
++			}
++			framebuffer_release(fb);
++			compfb->fbs[i] = NULL;
++		}
++		if (compfb->vidmem[i][0])
++			dma_free_coherent(compfb->dev, compfb->vidmem_size[i],
++					  compfb->vidmem[i][0], compfb->vidmem_phys[i][0]);
++		memset(compfb->vidmem[i], 0, sizeof(compfb->vidmem[i]));
++		memset(compfb->vidmem_phys[i], 0, sizeof(compfb->vidmem_phys[i]));
++		compfb->vidmem_size[i] = 0;
++		compfb->color_modes[i] = NULL;
++	}
++
++	compfb->registered_layers = 0;
++	memset(&compfb->comp_info, 0, sizeof(compfb->comp_info));
++	hw_composer_destroy(compfb->comp_ctx);
++	compfb->comp_ctx = NULL;
++}
++
 +int hw_compfb_export2(struct hw_compfb_device *compfb, struct export_info *info)
 +{
++	int i, ret;
 +
-+	int i = 0;
-+	int ret = 0;
-+
-+	if (compfb->exported) {
++	guard(mutex)(&compfb->export_lock);
++	if (compfb->exported)
 +		return -EBUSY;
-+	}
 +
 +	compfb->comp_ctx = hw_composer_create(compfb);
-+	if (IS_ERR_OR_NULL(compfb->comp_ctx)) {
-+		dev_err(compfb->dev, "Faield to create ctx for compfb!\n");
++	if (!compfb->comp_ctx)
 +		return -ENOMEM;
-+	}
 +
-+	hw_composer_lock(compfb->comp_ctx);
-+
-+	/* export layer. */
 +	for (i = 0; i < DPU_SUPPORT_MAX_LAYERS; i++) {
-+		if (info->layer_exported[i] == 1) {
-+			ret = hw_compfb_export_layer(compfb, i);
-+			if (ret < 0) {
-+				dev_err(compfb->dev, "Failed to export layer %d\n", i);
-+			}
-+		}
++		if (info->layer_exported[i] != 1)
++			continue;
++		ret = hw_compfb_alloc_layer(compfb, i);
++		if (ret)
++			goto rollback;
 +	}
 +
-+	/* export wback. */
++	hw_compfb_update_vidmem(compfb);
++	hw_compfb_update_comp_info(compfb);
 +
-+	compfb->exported = 1;
++	for (i = 0; i < DPU_SUPPORT_MAX_LAYERS; i++) {
++		struct fb_info *fb = compfb->fbs[i];
 +
-+	hw_composer_unlock(compfb->comp_ctx);
++		if (!fb)
++			continue;
++		ret = register_framebuffer(fb);
++		/* The final fbcon step can fail after fbdev publication. */
++		if (refcount_read(&fb->count))
++			compfb->registered_layers |= BIT(i);
++		if (ret)
++			goto rollback;
++	}
 +
++	mutex_lock(&compfb->comp_master->lock);
++	WRITE_ONCE(compfb->exported, true);
++	mutex_unlock(&compfb->comp_master->lock);
++	return 0;
++
++rollback:
++	hw_compfb_release_layers(compfb);
 +	return ret;
-+
 +}
 +
 +void hw_compfb_unexport(struct hw_compfb_device *compfb)
 +{
-+	int i = 0;
-+
-+	if (compfb->exported == 0) {
++	guard(mutex)(&compfb->export_lock);
++	if (!compfb->exported)
 +		return;
-+	}
 +
-+	if (compfb->comp_ctx) {
-+		hw_composer_destroy(compfb->comp_ctx);
-+		compfb->comp_ctx = NULL;
-+	}
-+
-+	for (i = 0; i < DPU_SUPPORT_MAX_LAYERS; i++) {
-+		if (compfb->fbs[i]) {
-+			unregister_framebuffer(compfb->fbs[i]);
-+			framebuffer_release(compfb->fbs[i]);
-+			compfb->fbs[i] = NULL;
-+
-+			if (compfb->vidmem[i][0]) {
-+				dma_free_coherent(compfb->dev, compfb->vidmem_size[i], compfb->vidmem[i][0], compfb->vidmem_phys[i][0]);
-+			}
-+		}
-+	}
-+
-+	compfb->exported = 0;
++	mutex_lock(&compfb->comp_master->lock);
++	WRITE_ONCE(compfb->exported, false);
++	mutex_unlock(&compfb->comp_master->lock);
++	hw_compfb_release_layers(compfb);
 +}
 +
 +/* 主设备初始化compfb数据结构. */
 +struct hw_compfb_device *hw_compfb_init(void *data)
 +{
++	struct ingenicfb_device *fbdev = data;
 +	struct hw_compfb_device *compfb = kzalloc(sizeof(struct hw_compfb_device), GFP_KERNEL);
 +	if (IS_ERR_OR_NULL(compfb)) {
 +		return NULL;
 +	}
 +
-+	/*xxx Init Stuffs.. */
++	compfb->comp_master = fbdev->comp_master;
++	mutex_init(&compfb->export_lock);
 +
 +	return compfb;
 +}
@@ -58254,6 +58304,7 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +
 +	if (compfb) {
 +		hw_compfb_unexport(compfb);
++		mutex_destroy(&compfb->export_lock);
 +		kfree(compfb);
 +	}
 +
@@ -58261,10 +58312,10 @@ index 0000000000000000000000000000000000000000..bdd7cc17309cc5e17b4c60aa83ed1edc
 +}
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_fb.h b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_fb.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ef7571bf03fe20b186f4dd98c893369b3e9e532
+index 0000000000000000000000000000000000000000..a3ca0a88b3295635cac18f6e330ef93864eef967
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/hw_composer_fb.h
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,82 @@
 +#ifndef __HW_COMPFB_DEVICE_H__
 +#define __HW_COMPFB_DEVICE_H__
 +
@@ -58297,6 +58348,8 @@ index 0000000000000000000000000000000000000000..1ef7571bf03fe20b186f4dd98c893369
 +	struct fb_info *wbfb;
 +	struct hw_composer_ctx *comp_ctx;
 +	struct hw_composer_master *comp_master;
++	struct mutex export_lock;
++	unsigned long registered_layers;
 +	struct device *dev;
 +	struct lcd_panel *panel;
 +
@@ -58314,7 +58367,7 @@ index 0000000000000000000000000000000000000000..1ef7571bf03fe20b186f4dd98c893369
 +	dma_addr_t wback_phys;
 +	unsigned int wback_vidmem;
 +
-+	int exported;       /*state of export*/
++	bool exported;
 +	unsigned int pseudo_palette[16];
 +
 +	struct fb_videomode *active_video_mode;
@@ -60791,10 +60844,10 @@ index 0000000000000000000000000000000000000000..ab5f0f3db5814b3b1d7e092fb1f4ddb6
 +MODULE_LICENSE("GPL");
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc1619f45e46
+index 0000000000000000000000000000000000000000..ce1ac1d327fb6962dd26152964555c01093dd1c3
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/sysfs.c
-@@ -0,0 +1,1185 @@
+@@ -0,0 +1,1190 @@
 +#ifdef CONFIG_SYSFS
 +
 +#include <linux/device.h>
@@ -60897,6 +60950,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +	char *p;
 +	char *s = (char *)buf;
 +
++	guard(mutex)(&compfb->export_lock);
 +	p = strsep(&s, "x");
 +	if (!s) {
 +		return -EINVAL;
@@ -60927,6 +60981,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +	unsigned int src_w = 0;
 +	unsigned int src_h = 0;
 +
++	guard(mutex)(&compfb->export_lock);
 +	p = strsep(&s, "x");
 +	if (!s) {
 +		return -EINVAL;
@@ -60963,6 +61018,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +	unsigned int src_x = 0;
 +	unsigned int src_y = 0;
 +
++	guard(mutex)(&compfb->export_lock);
 +	p = strsep(&s, "x");
 +	if (!s) {
 +		return -EINVAL;
@@ -60992,6 +61048,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +	unsigned int src_w = 0;
 +	unsigned int src_h = 0;
 +
++	guard(mutex)(&compfb->export_lock);
 +	p = strsep(&s, "x");
 +	if (!s) {
 +		return -EINVAL;
@@ -61019,6 +61076,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +	char *s = (char *)buf;
 +	unsigned int stride = 0;
 +
++	guard(mutex)(&compfb->export_lock);
 +	stride = simple_strtoul(s, NULL, 0);
 +
 +	lay_cfg->stride = stride;
@@ -61039,6 +61097,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +	char *s = (char *)buf;
 +	unsigned int stride = 0;
 +
++	guard(mutex)(&compfb->export_lock);
 +	stride = simple_strtoul(s, NULL, 0);
 +
 +	lay_cfg->uv_stride = stride;
@@ -61059,6 +61118,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +	char *s = (char *)buf;
 +	unsigned int z_order = 0;
 +
++	guard(mutex)(&compfb->export_lock);
 +	z_order = simple_strtoul(s, NULL, 0);
 +
 +	lay_cfg->lay_z_order = z_order;
@@ -61079,6 +61139,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +	char *s = (char *)buf;
 +	unsigned int alpha = 0;
 +
++	guard(mutex)(&compfb->export_lock);
 +	alpha = simple_strtoul(s, NULL, 0);
 +
 +	lay_cfg->g_alpha_val = (alpha & 0xff);
@@ -61100,6 +61161,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +
 +	int format = simple_strtoul(buf, NULL, 0);
 +
++	guard(mutex)(&compfb->export_lock);
 +	info->layer_color_mode[layer] = format;
 +
 +	return n;
@@ -61119,6 +61181,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +	char *p;
 +	char *s = (char *)buf;
 +
++	guard(mutex)(&compfb->export_lock);
 +	p = strsep(&s, "x");
 +	if (!s) {
 +		return -EINVAL;
@@ -61143,6 +61206,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +	char *p;
 +	char *s = (char *)buf;
 +
++	guard(mutex)(&compfb->export_lock);
 +	p = strsep(&s, "x");
 +	if (!s) {
 +		return -EINVAL;
@@ -61162,6 +61226,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +
 +	struct export_info *info = &compfb->export_info;
 +
++	guard(mutex)(&compfb->export_lock);
 +	if (info->layer_exported[layer] == 1) {
 +		return -EBUSY;
 +	}
@@ -61185,6 +61250,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +	char *p;
 +	char *s = (char *)buf;
 +
++	guard(mutex)(&compfb->export_lock);
 +	p = strsep(&s, ":");
 +	if (!s) {
 +		return -EINVAL;
@@ -61206,6 +61272,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +	struct ingenicfb_frm_cfg *frm_cfg = &info->frm_cfg;
 +	struct ingenicfb_lay_cfg *lay_cfg = &frm_cfg->lay_cfg[layer];
 +
++	guard(mutex)(&compfb->export_lock);
 +	if (lay_cfg->scale_w == 0 || lay_cfg->scale_h == 0) {
 +		dev_err(compfb->dev, "invalid scale_w and scale_h for layer: %d\n", layer);
 +	}
@@ -61220,12 +61287,11 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +{
 +	struct hw_compfb_device *compfb = sysfs_get_compfb(dev);
 +	int layer = to_layer_attr(attr)->id;
-+	struct fb_info *fb = compfb->fbs[layer];
-+	ssize_t n = 0;
-+	if (fb) {
-+		n = snprintf(buf, 4096, "%d", fb->node);
-+	}
-+	return n;
++
++	guard(mutex)(&compfb->export_lock);
++	if (!(compfb->registered_layers & BIT(layer)))
++		return 0;
++	return sysfs_emit(buf, "%d", compfb->fbs[layer]->node);
 +}
 +
 +static ssize_t show_exportfb(struct device *dev,
@@ -61240,6 +61306,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +
 +	char *p = buf;
 +
++	guard(mutex)(&compfb->export_lock);
 +	p += sprintf(p, "==== info ====\n");
 +	p += sprintf(p, "export:%d\n", info->layer_exported[layer]);
 +	p += sprintf(p, "src:%dx%d\n", lay_cfg->source_w, lay_cfg->source_h);
@@ -61273,8 +61340,8 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +
 +	int export = simple_strtoul(buf, NULL, 0);
 +
++	guard(mutex)(&compfb->export_lock);
 +	if (export) {
-+		/*TODO:add Lock.*/
 +		if (info->layer_exported[layer] == 1) {
 +			return -EBUSY;
 +		}
@@ -61294,7 +61361,6 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +
 +		info->layer_exported[layer] = 1;
 +	} else {
-+		/*TODO:add Lock.*/
 +		if (info->layer_exported[layer] == 0) {
 +			return n;
 +		}
@@ -61771,14 +61837,41 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +	return 0;
 +}
 +
++static int dpu_sysfs_export_configured(struct hw_compfb_device *compfb)
++{
++	struct export_info *info = &compfb->export_info;
++	int i, ret;
++
++	of_sysfs_parse_export_info(compfb);
++	for (i = 0; i < DPU_SUPPORT_MAX_LAYERS; i++)
++		if (info->layer_exported[i] == 1)
++			break;
++	if (i == DPU_SUPPORT_MAX_LAYERS)
++		return 0;
++
++	ret = hw_compfb_export2(compfb, info);
++	if (ret)
++		return ret;
++	if (sysfs_get_dctrl(compfb->dev)->work_in_rdma)
++		return 0;
++
++	if (compfb->logo_pan_layer >= 0 && compfb->logo_pan_layer < DPU_SUPPORT_MAX_LAYERS &&
++	    compfb->fbs[compfb->logo_pan_layer])
++		pan_init_logo(compfb->fbs[compfb->logo_pan_layer]);
++	else
++		pan_init_logo(compfb->fbs[i]);
++
++	return hw_compfb_update(compfb);
++}
++
 +int dpu_sysfs_init(struct dpu_sysfs *sysfs, struct dpu_ctrl *dctrl, struct hw_compfb_device *compfb)
 +{
 +	int ret = 0;
-+	struct export_info *info = NULL;
-+	int export = 0;
-+	int i = 0;
++	int export_ret = 0;
 +
 +	sysfs->dctrl = dctrl;
++	if (dctrl->support_comp)
++		export_ret = dpu_sysfs_export_configured(compfb);
 +	if (dctrl->dsi)
 +		dctrl->dsi_sysfs_created = !mipi_dsi_sysfs_init(dctrl);
 +#ifdef CONFIG_FB_INGENIC_DUMP
@@ -61825,42 +61918,7 @@ index 0000000000000000000000000000000000000000..18faf45c6037d01dba320dd5a022bc16
 +		dev_err(dctrl->dev, "Failed to create rot_angle\n");
 +	}
 +#endif
-+	if (dctrl->support_comp) {
-+		info = &compfb->export_info;
-+		of_sysfs_parse_export_info(compfb);
-+		for (i = 0; i < DPU_SUPPORT_MAX_LAYERS; i++) {
-+			if (info->layer_exported[i] == 1) {
-+				export = 1;
-+				break;
-+			}
-+		}
-+	}
-+
-+	/*Try to export compfb at init stage if dts has set export values.*/
-+	if (export) {
-+		ret = hw_compfb_export2(compfb, info);
-+		if (ret < 0) {
-+			dev_err(compfb->dev, "Failed to export composer fbs.\n");
-+			goto err_export;
-+		}
-+		if (false == dctrl->work_in_rdma) {
-+			pan_init_logo(compfb->fbs[compfb->logo_pan_layer]);
-+
-+#if 1
-+			pan_init_logo(compfb->fbs[1]);
-+			pan_init_logo(compfb->fbs[2]);
-+			pan_init_logo(compfb->fbs[3]);
-+#endif
-+			ret = hw_compfb_update(compfb);
-+			if (ret < 0) {
-+				dev_err(compfb->dev, "failed to update composer!\n");
-+			}
-+		}
-+	}
-+
-+	return ret;
-+err_export:
-+	return ret;
++	return export_ret ? export_ret : ret;
 +}
 +
 +int dpu_sysfs_exit(struct dpu_sysfs *sysfs)
