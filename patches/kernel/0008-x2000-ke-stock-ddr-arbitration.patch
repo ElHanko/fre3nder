@@ -1,0 +1,21 @@
+diff --git a/arch/mips/xburst2/soc-x2000/setup.c b/arch/mips/xburst2/soc-x2000/setup.c
+index cf0a82943e540149937911c80cfde1bd6fc432a2..93f4cfd497718e68b6e8ca96749282b99adaa673 100644
+--- a/arch/mips/xburst2/soc-x2000/setup.c
++++ b/arch/mips/xburst2/soc-x2000/setup.c
+@@ -96,6 +96,16 @@ void __init device_tree_init(void)
+ 
+ static int __init plat_of_populate(void)
+ {
++	if (of_machine_is_compatible("creality,ender-3-v3-ke")) {
++		void __iomem *cpu_port = (void __iomem *)(DDRC_BASE + DDRC_CCHC(6));
++		void __iomem *dpu_port = (void __iomem *)(DDRC_BASE + DDRC_CCHC(3));
++
++		/* Match the CPU limits and display priority set by Stock V1.1.0.15. */
++		writel(readl(cpu_port) | DDRC_CCHC_BW_LIMIT_WEN |
++		       DDRC_CCHC_BW_LIMIT_REN, cpu_port);
++		writel(readl(dpu_port) | DDRC_CCHC_PORT_PRI, dpu_port);
++	}
++
+ 	of_platform_default_populate(NULL, NULL, NULL);
+ 	return 0;
+ }

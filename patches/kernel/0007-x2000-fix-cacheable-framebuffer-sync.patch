@@ -1,0 +1,14 @@
+diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
+index 6a3c29e2269b440c9fcc8fc8a69e1778e35b1f80..68a00c25cd796bdb84d57767fb3ec5832bfce047 100644
+--- a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
++++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/ingenicfb.c
+@@ -886,7 +886,8 @@ static int ingenicfb_pan_display(struct fb_var_screeninfo *var, struct fb_info *
+ 	}
+ 	next_frm = var->yoffset / var->yres;
+ #ifdef CONFIG_FB_USING_CACHABLE
+-	dma_cache_wback_inv(fbdev->vidmem[next_frm], var->yres * var->xres);
++	dma_cache_wback_inv(CKSEG0ADDR(fbdev->vidmem[next_frm]),
++			    fbdev->frm_size);
+ #endif
+ 	ret = dpu_ctrl_rdma_change(dctrl, next_frm);
+ unlock:
