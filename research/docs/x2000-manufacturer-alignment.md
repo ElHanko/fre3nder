@@ -29,10 +29,11 @@ board using the same SoC.
   no stock firmware, modules, or script bodies are reproduced here.
 - **Fre3nder:** the [source manifest](../../configs/x2000/sources.json#L13) pins
   upstream `c75c928bb4af01748aa107d9fb254e7ac79c49a9` and result tree
-  `1c24e02a70f51ddc06cc0808da4fa3952e74ff40`. The original comparison used result tree
-  `bdb409fd99c10fa8d16c46467229a736735cb845`. The current tree differs only by the native MIPS32 ELF
-  personality reset documented below. The comparison uses these result
-  trees and the effective kernel configuration, not the SDK defconfig alone.
+  `93f6126e561e27ac6029ee087044b5d5a0fe5b6d`. The original comparison used
+  `bdb409fd99c10fa8d16c46467229a736735cb845`. The current tree also includes
+  the native MIPS32 ELF personality reset and the KE Port E alignment
+  described below. The comparison uses the result trees and effective
+  kernel configuration, not the SDK defconfig alone.
 
 ## DDR arbitration
 
@@ -87,7 +88,7 @@ disagree on write allocation for that encoding, so the binary establishes
 the encoding, not the allocation policy. The stock display path also calls
 `dma_cache_sync()`; the mapping alone is not its whole coherency contract.
 
-Fre3nder declares [256 MiB at address zero](../../patches/kernel/0005-x2000-board.patch#L7818)
+Fre3nder declares [256 MiB at address zero](../../patches/kernel/0005-x2000-board.patch#L7827)
 and does not recreate the stock multimedia pool. Its
 [XBurst2 cache-attribute definition](../../patches/kernel/0001-x2000-platform.patch#L1153)
 keeps **CCA 1** (uncached, write-accelerated) for the active framebuffer
@@ -107,7 +108,7 @@ in `0ab88198ccbfe9f4d044df1e1330abe6b17e0dd1`, consolidated in `5cab105`):
   Ingenic [documents that operand as undefined](https://www.manualslib.com/manual/2646351/Ingenic-Xburst-2-Cpu-Core.html?page=78).
   The [Linux DMA contract](https://docs.kernel.org/core-api/dma-api-howto.html#types-of-dma-mappings)
   separates CPU pointers from device addresses and coherency from ordering.
-- The [optional CCA 3 path](../../patches/kernel/0005-x2000-board.patch#L6471)
+- The [optional CCA 3 path](../../patches/kernel/0005-x2000-board.patch#L6482)
   now synchronizes through the cached alias for the frame's byte size instead
   of passing the pixel count. It remains disabled in the effective
   configuration; the correction did not change the active mapping or add a pool.
@@ -119,40 +120,58 @@ bits wide, with HS200 1.8 V signaling advertised and a 100 MHz maximum. They
 disable MSC1 and MSC2 in the embedded tree and do not describe an eMMC
 `vqmmc` regulator or an `ingenic,sdr` switch. This does not describe any later
 stock module or bootloader reconfiguration. The
-[Fre3nder board DT](../../patches/kernel/0005-x2000-board.patch#L7875)
+[Fre3nder board DT](../../patches/kernel/0005-x2000-board.patch#L7889)
 retains the MSC0 route and separately enables **MSC1 SDIO WLAN** on **PD08–PD13**,
 with a 3.3 V `vmmc` supply and its own enable/clock sequence. Neither controller
-is **MSC2 on PE00–PE05**. The host's `voltage-ranges` (OCR) and HS200 declaration
-do not establish the electrical rail wiring. See the
+is **MSC2 on PE00–PE05**. The [X2000/E/H datasheet, §2.2.4](https://www.lumissil.com/assets/pdf/core/X2000_E_H_DS.pdf#page=20)
+places both Port D buses on the 1.8 V `VDDIO` domain; [§2.2.5](https://www.lumissil.com/assets/pdf/core/X2000_E_H_DS.pdf#page=21)
+places PE00–PE05 on the separate `VDDIO33_SD` domain. The pad selector does
+not switch the card supply or change the pinmux. A host OCR range, `vmmc`,
+or the advertised HS200 mode is not a measurement of the signal voltage. See the
 [Ingenic MSC reference](https://gitee.com/ingenic-dev/ingenic-linux-docs/blob/ingenic-master/zh-cn/X2000/X2000-halley5/kernel/eMMC_SD_SDIO_%E6%8E%A5%E5%8F%A3.md)
 and [pinctrl groups](../../patches/kernel/0001-x2000-platform.patch#L68301).
 
 The stock pinctrl node at `0x10010000` explicitly requests **Port A/CIM 3.3 V**
 (`ingenic,gpa_voltage = 2`) and **Port E/MSC 1.8 V**
 (`ingenic,gpe_msc_voltage = 1`). These are pad-domain selections, not measured
-supply voltages. The stock parallel CIM node is disabled in the embedded DTB.
-Fre3nder's [pinctrl probe](../../patches/kernel/0001-x2000-platform.patch#L44432)
-only programs either selector if the corresponding property exists, and the
-KE DT supplies neither. This preserves incoming selector values *at pinctrl
-probe*, not necessarily throughout runtime: the SDHCI callback can still
-write the Port E bit later.
+supply voltages. Both stock kernel payloads set `CPM_EXCLK_DS` bit 31 from
+the pinctrl property (store at offset `0x454e64` in the decompressed kernel).
+Both root filesystem startup sequences call `/module_driver/cywdhd.sh` to
+load `cywdhd.ko`.
+That script assigns PE01 to host-to-Bluetooth wake, PE02 to WLAN-to-host
+wake, and PE03 to Bluetooth-to-host wake. The pads therefore have a stock
+board use even with MSC2 disabled. This does not imply that Fre3nder uses
+those wake lines, or that bit 31 controls eMMC or SDIO signaling on Port D.
+
+**Integrated as one board correction:** the [KE pinctrl node](../../patches/kernel/0005-x2000-board.patch#L7872)
+now requests `GPIO_VOLTAGE_1V8` for `ingenic,gpe_msc_voltage`. The existing
+[pinctrl probe](../../patches/kernel/0001-x2000-platform.patch#L44453) applies
+that fixed setting independently of MMC bus negotiation. The board does not
+set the Port A property. The [productive build](../../build/x2000/entrypoint.sh#L890)
+selects only the KE DT: it replaces the base defconfig's Halley5 selection
+and verifies that it is disabled. Neither active KE host has an external
+signal-voltage GPIO or uses the Port E bus. This scope check does not cover
+other boards using the same driver.
 
 ### MMC voltage switching — `26872206`
 
 [Ingenic's change](https://github.com/k1-debian/linux/commit/268722060e121a9cf4ce27ee257e935df40edc01)
 adds the external callback on the 3.3 V return path, selects the requested
 `ios.signal_voltage` rather than a capability flag, and skips absent optional
-GPIOs. The board example is M300 Gewu v1.2 MSC2 with a switch GPIO. **Not
-integrated as a whole on KE:** the current core has no 3.3 V callback, and the
-KE DT describes no such circuit. One relevant subset is the
-[current driver's](../../patches/kernel/0001-x2000-platform.patch#L41743)
-absent-descriptor handling: a successful optional lookup can return `NULL`, so
-the 1.8 V callback can reach the unrelated Port E register write even though
-the GPIO setter does nothing. An early return for a missing switch is an
-independent candidate to avoid that side effect, not a reason to import the
-M300 sequence. Confirm that no supported board relies on pad-only switching
-and check eMMC mode negotiation before adoption. Fre3nder already propagates
-real GPIO acquisition errors rather than downgrading them.
+GPIOs. The board example is M300 Gewu v1.2 MSC2 with a switch GPIO. **Only
+the [optional-GPIO guard](../../patches/kernel/0005-x2000-board.patch#L2890)
+is integrated** from that commit. Previously a `NULL` descriptor passed the
+error check, allowing an eMMC HS200 request to write the Port E selector
+even though no external switch was driven. The early return is paired with
+the explicit KE pinctrl setting so that it does not leave the selector at an
+unknown inherited value. The generic SDHCI core, eMMC mode negotiation and
+WLAN driver are unchanged; real GPIO acquisition errors still fail probe.
+The M300 return-to-3.3 V sequence is not imported.
+
+**Hardware qualification is pending.** Offline patch replay and a textual DTS
+check verified that the two changes are isolated. On the KE, verify the Port E
+selector, eMMC 8-bit HS200 negotiation and tuning, and four-bit SDIO High Speed
+and WLAN connectivity after cold start and on the supported resume path.
 
 ### SD/CIM pad selection — `219ee1ee`
 
@@ -162,9 +181,9 @@ control `CPM_EXCLK_DS` (physical `0x100000e0`), bits 30 (CIM) and 31 (MSC);
 X2500 uses a different CIM register and skips this SD selector. On Halley5 v3.0
 it sets A to 1.8 V and E to 3.3 V, the reverse of the examined KE DT choices.
 **Hardware mechanism already present, refactor not integrated.** Central
-ownership could help a board with a physical switch; importing its defaults
-or helpers does not establish a KE requirement. If explicit KE pinctrl settings
-are needed, base them on KE routing and electrical evidence, not on Halley5.
+ownership could help a board with a physical switch. The fixed KE setting
+uses the existing property and the stock KE value, not the Halley5 defaults
+or the later voltage helper interface.
 
 ### Generic I/O defaults — `cc374aa2`
 
@@ -241,10 +260,10 @@ tests the hardware enable bit before updating a waveform, disables at zero
 duty, and invokes enable after each enabled apply. Both stock releases use
 `module_driver/pwm_backlight.sh` to specify PC00/PWM0 at 50 kHz and an
 active-high PC22 power line. Fre3nder instead uses
-[PC22 as a GPIO backlight](../../patches/kernel/0005-x2000-board.patch#L7796);
+[PC22 as a GPIO backlight](../../patches/kernel/0005-x2000-board.patch#L7805);
 the PWM consumer in the KE DT is the PC03/PWM3 beeper, which requests nonzero
 duty for tone and explicit disable for silence. **Not imported:** the
-[current driver](../../patches/kernel/0005-x2000-board.patch#L4267) handles
+[current driver](../../patches/kernel/0005-x2000-board.patch#L4276) handles
 enable transitions and polarity explicitly and does not conflate zero duty
 with disable. The [Linux PWM contract](https://docs.kernel.org/driver-api/pwm.html#using-pwms)
 distinguishes enabled zero duty from disabled output. A hardware-enable check

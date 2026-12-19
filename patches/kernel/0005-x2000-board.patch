@@ -2846,7 +2846,7 @@ index 5d9722ee60a73a3e6b443a0645a26137fa33a7d9..96501c8e437b457b9bba9b0d0d140134
  }
  late_initcall(ender3_v3_ke_wifi_manual_insert);
 diff --git a/module_drivers/drivers/mmc/host/sdhci-ingenic.c b/module_drivers/drivers/mmc/host/sdhci-ingenic.c
-index f68c374312d5adc75b849da1980d0769174a8402..ef974e04e51816b26a523e54dd7641b4e05420d9 100644
+index f68c374312d5adc75b849da1980d0769174a8402..b82a784b6e73a62b8b6b86ac847b073c564216a8 100644
 --- a/module_drivers/drivers/mmc/host/sdhci-ingenic.c
 +++ b/module_drivers/drivers/mmc/host/sdhci-ingenic.c
 @@ -6,8 +6,9 @@
@@ -2882,6 +2882,15 @@ index f68c374312d5adc75b849da1980d0769174a8402..ef974e04e51816b26a523e54dd7641b4
  
  	if (clock > 400000) {
  		clk_set_parent(sdhci_ing->clk_mux, sdhci_ing->clk_mpll);
+@@ -179,7 +179,7 @@ void sdhci_ingenic_voltage_switch(struct sdhci_host *host)
+ 	struct sdhci_ingenic_pdata *pdata = sdhci_ing->pdata;
+ 	unsigned int val;
+ 
+-	if (IS_ERR(pdata->sdr_v18)) {
++	if (IS_ERR_OR_NULL(pdata->sdr_v18)) {
+ 		return;
+ 	}
+ 
 @@ -270,15 +270,45 @@ static struct sdhci_ops sdhci_ingenic_ops = {
  };
  
@@ -7780,10 +7789,10 @@ index 95352f13c44b96abea8f6899e1b2186ef2b4c178..a1cc73939e3a2489de7fc88a38f075fa
 +# The generic CONFIG_GENERIC_BUILTIN_DTB link step embeds the selected DTBs.
 diff --git a/module_drivers/dts/x2000/ender3-v3-ke.dts b/module_drivers/dts/x2000/ender3-v3-ke.dts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ab293e04a5c800040ae8635b57fafc934d75c63e
+index 0000000000000000000000000000000000000000..b9e61011a7016a2c1c81676369a8120cc346facf
 --- /dev/null
 +++ b/module_drivers/dts/x2000/ender3-v3-ke.dts
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,175 @@
 +/dts-v1/;
 +
 +#include <dt-bindings/gpio/gpio.h>
@@ -7858,6 +7867,10 @@ index 0000000000000000000000000000000000000000..ab293e04a5c800040ae8635b57fafc93
 +
 +&aliases {
 +	spi2 = &adxl_spi;
++};
++
++&pinctrl {
++	ingenic,gpe_msc_voltage = <GPIO_VOLTAGE_1V8>;
 +};
 +
 +&uart1_pin {
