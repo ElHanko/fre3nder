@@ -53360,10 +53360,10 @@ index 0000000000000000000000000000000000000000..c4c1fb77ca9fb0b9cc8276beace29139
 +
 diff --git a/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b36345ba0ec0153a6d4f06ca2b37b05f31b7c4e
+index 0000000000000000000000000000000000000000..da0adc5137eb2896a23f54fef18ebbf216283814
 --- /dev/null
 +++ b/module_drivers/drivers/video/fbdev/ingenic/fb_stage/dpu_ctrl.c
-@@ -0,0 +1,2482 @@
+@@ -0,0 +1,2472 @@
 +#include <linux/module.h>
 +#include <linux/kernel.h>
 +#include <linux/errno.h>
@@ -55466,14 +55466,11 @@ index 0000000000000000000000000000000000000000..1b36345ba0ec0153a6d4f06ca2b37b05
 +
 +	size = ALIGN(size, DESC_ALIGN);
 +	alloc_size = size * CONFIG_FB_INGENIC_NR_FRAMES * 2;
-+	addr = devm_kzalloc(dctrl->dev, alloc_size, GFP_KERNEL);
++	addr = dmam_alloc_coherent(dctrl->dev, alloc_size, &addr_phy, GFP_KERNEL);
 +	if (!addr) {
 +		dev_err(dctrl->dev, "failed to allocate R-DMA descriptors\n");
 +		return -ENOMEM;
 +	}
-+	addr_phy = virt_to_phys(addr);
-+	addr = (uint8_t *)CKSEG1ADDR(addr);
-+	dma_cache_wback_inv((unsigned long)addr, alloc_size);
 +
 +	for (i = 0; i < CONFIG_FB_INGENIC_NR_FRAMES * 2; i++) {
 +		dctrl->sreadesc[i] =
@@ -55491,7 +55488,6 @@ index 0000000000000000000000000000000000000000..1b36345ba0ec0153a6d4f06ca2b37b05
 +static int dpu_ctrl_release_rdma_desc(struct dpu_ctrl *dctrl)
 +{
 +	if (dctrl->sreadesc_size) {
-+		//dma_free_coherent(dctrl->dev, dctrl->sreadesc_size, dctrl->sreadesc[0], dctrl->sreadesc_phys[0]);
 +		dctrl->sreadesc_size = 0;
 +	}
 +
@@ -55517,14 +55513,11 @@ index 0000000000000000000000000000000000000000..1b36345ba0ec0153a6d4f06ca2b37b05
 +
 +	size = ALIGN(size, DESC_ALIGN);
 +	alloc_size = size * DPU_COMP_MAX_FRAMEDESC;
-+	addr = devm_kzalloc(dctrl->dev, alloc_size, GFP_KERNEL);
++	addr = dmam_alloc_coherent(dctrl->dev, alloc_size, &addr_phy, GFP_KERNEL);
 +	if (!addr) {
 +		dev_err(dctrl->dev, "failed to allocate composer frame descriptors\n");
 +		return -ENOMEM;
 +	}
-+	addr_phy = virt_to_phys(addr);
-+	addr = (uint8_t *)CKSEG1ADDR(addr);
-+	dma_cache_wback_inv((unsigned long)addr, alloc_size);
 +
 +	for (i = 0; i < DPU_COMP_MAX_FRAMEDESC; i++) {
 +		dctrl->framedesc[i] =
@@ -55538,14 +55531,11 @@ index 0000000000000000000000000000000000000000..1b36345ba0ec0153a6d4f06ca2b37b05
 +	size = ALIGN(size, DESC_ALIGN);
 +	alloc_size = size * DPU_COMP_MAX_FRAMEDESC * DPU_SUPPORT_MAX_LAYERS;
 +
-+	addr = devm_kzalloc(dctrl->dev, alloc_size, GFP_KERNEL);
++	addr = dmam_alloc_coherent(dctrl->dev, alloc_size, &addr_phy, GFP_KERNEL);
 +	if (!addr) {
 +		dev_err(dctrl->dev, "failed to allocate composer layer descriptors\n");
 +		return -ENOMEM;
 +	}
-+	addr_phy = virt_to_phys(addr);
-+	addr = (uint8_t *)CKSEG1ADDR(addr);
-+	dma_cache_wback_inv((unsigned long)addr, alloc_size);
 +
 +	for (i = 0; i < DPU_COMP_MAX_FRAMEDESC; i++) {
 +		for (j = 0; j < DPU_SUPPORT_MAX_LAYERS; j++) {
