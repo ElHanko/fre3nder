@@ -241,15 +241,23 @@ combines two independent changes:
   probe-miss behavior with one and two SMT threads. Neither the commit nor
   the inspected material identifies an applicable silicon erratum or supplies
   the named `rixitest` implementation.
-- **Native MIPS32 ELF personality reset — integrated; runtime qualification pending.**
+- **Native MIPS32 ELF personality reset — integrated and runtime-qualified.**
   Before the correction, ordinary native 32-bit ELF exec could retain a
   previously set `READ_IMPLIES_EXEC` bit. Fre3nder adopts only the one-line
   personality reset from `b8040d22`, preserving the stricter generic ELF
   policy. The 64-bit implementation already contains the reset.
   Replaying the five productive patches confirms exactly one additional
-  line in `arch/mips/include/asm/elf.h`. Runtime qualification of ordinary
-  native exec and resulting mapping permissions remains pending.
-  RI/XI exception handling and TLB synchronization are unchanged.
+  line in `arch/mips/include/asm/elf.h`.
+
+  **Hardware qualification: PASS (2026-12-19, kernel built from `bed16a8`).**
+  An unprivileged native ELF32 MIPS executable with a non-executable
+  `PT_GNU_STACK` explicitly set `READ_IMPLIES_EXEC` (`0x00400000`).
+  The positive control produced an `r-xp` mapping from `PROT_READ`.
+  After native `exec`, the personality was `0x00000000`, a `PROT_READ`
+  mapping was `r--p`, and an explicit `PROT_READ | PROT_EXEC` mapping
+  was `r-xp`. All checks passed.
+  This validates personality handling and VMA permissions, not hardware
+  RI/XI exception handling or TLB synchronization.
 
 ## Other reviewed Ingenic changes
 
