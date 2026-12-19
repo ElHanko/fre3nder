@@ -29,8 +29,10 @@ board using the same SoC.
   no stock firmware, modules, or script bodies are reproduced here.
 - **Fre3nder:** the [source manifest](../../configs/x2000/sources.json#L13) pins
   upstream `c75c928bb4af01748aa107d9fb254e7ac79c49a9` and result tree
-  `bdb409fd99c10fa8d16c46467229a736735cb845`. The comparison uses the result
-  tree and the effective kernel configuration, not the SDK defconfig alone.
+  `1c24e02a70f51ddc06cc0808da4fa3952e74ff40`. The original comparison used result tree
+  `bdb409fd99c10fa8d16c46467229a736735cb845`. The current tree differs only by the native MIPS32 ELF
+  personality reset documented below. The comparison uses these result
+  trees and the effective kernel configuration, not the SDK defconfig alone.
 
 ## DDR arbitration
 
@@ -220,15 +222,15 @@ combines two independent changes:
   probe-miss behavior with one and two SMT threads. Neither the commit nor
   the inspected material identifies an applicable silicon erratum or supplies
   the named `rixitest` implementation.
-- **Native MIPS32 ELF personality reset — candidate, not integrated.** Fre3nder
-  uses the stricter generic ELF policy below, but an ordinary ELF `exec` can
-  retain a previously set `READ_IMPLIES_EXEC` bit: native 32-bit
-  `SET_PERSONALITY2` does not clear it, and the generic loader's false branch
-  does not clear it either. The 64-bit macro already has the reset. Clearing
-  just that bit before the new ELF policy is applied is independently useful
-  for keeping read and execute permissions distinct. Qualify it with an
-  ordinary native `exec` and the resulting mapping permissions; the correction
-  does not change RI/XI exception handling or TLB synchronization.
+- **Native MIPS32 ELF personality reset — integrated; runtime qualification pending.**
+  Before the correction, ordinary native 32-bit ELF exec could retain a
+  previously set `READ_IMPLIES_EXEC` bit. Fre3nder adopts only the one-line
+  personality reset from `b8040d22`, preserving the stricter generic ELF
+  policy. The 64-bit implementation already contains the reset.
+  Replaying the five productive patches confirms exactly one additional
+  line in `arch/mips/include/asm/elf.h`. Runtime qualification of ordinary
+  native exec and resulting mapping permissions remains pending.
+  RI/XI exception handling and TLB synchronization are unchanged.
 
 ## Other reviewed Ingenic changes
 

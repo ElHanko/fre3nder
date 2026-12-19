@@ -80184,3 +80184,15 @@ index 0000000000000000000000000000000000000000..37f1bfec204baa5804c18fc99b6da134
 +
 +	return ret;
 +}
+diff --git a/arch/mips/include/asm/elf.h b/arch/mips/include/asm/elf.h
+index aaef0eaa68d5521f39662c60fe6dd5c084cb04be..235a853d23a3d9d1cb7065a0767d40b16c76bf74 100644
+--- a/arch/mips/include/asm/elf.h
++++ b/arch/mips/include/asm/elf.h
+@@ -334,6 +334,7 @@ do {									\
+ 	set_thread_flag(TIF_32BIT_FPREGS);				\
+ 									\
+ 	current->thread.abi = &mips_abi;				\
++	current->personality &= ~READ_IMPLIES_EXEC;			\
+ 									\
+ 	mips_set_personality_fp(state);					\
+ 	mips_set_personality_nan(state);				\
