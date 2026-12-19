@@ -327,38 +327,76 @@ network. This includes:
 Store such information only in `docs/local-device.md`, which must remain ignored
 by Git. Keep a sanitized template in `docs/local-device.example.md`.
 
-## Hardware research and external references
+## Hardware research and manufacturer references
 
-For Ender-3 V3 KE / Ingenic X2000 hardware enablement, consult relevant
-existing public hardware research before repeating board-specific
-investigation from scratch.
+For Ender-3 V3 KE / Ingenic X2000 hardware development, evaluate relevant
+manufacturer documentation and implementations before introducing new
+hardware support, modifying existing drivers, or developing workarounds.
 
-In particular, NebulaOS / OpenKE should be treated as a primary external
-reference for Ender-3 V3 KE hardware work where applicable:
+Use the following primary reference sources:
 
-- https://github.com/coreflake1/NebulaOS
-- https://github.com/coreflake1/NebulaOS-firmware
-- https://github.com/coreflake1/NebulaOS-kernel
+- Ingenic technical documentation, programming manuals, register
+  descriptions, hardware errata, SDK sources, and subsequent vendor fixes;
+- Creality stock firmware, device trees, kernel modules, startup scripts,
+  board configuration, and official hardware documentation;
+- the pinned upstream Linux kernel and its documented subsystem contracts.
 
-External findings are reference evidence, not authority:
+Distinguish SoC-specific requirements from board-specific configuration.
+A setting used on an Ingenic reference board is not automatically
+appropriate for the Ender-3 V3 KE.
 
-1. Prefer findings backed by stock firmware, stock DTB, vendor sources,
-   measurements, or real-hardware qualification.
-2. Verify applicable findings against this project's pinned kernel,
-   drivers, device tree, and observed hardware before adopting them.
-3. Do not blindly copy implementation details when versions, drivers,
-   bindings, or architecture differ.
-4. Clearly distinguish:
-   - findings independently observed in this project,
-   - findings reproduced from an external source,
-   - unverified hypotheses.
-5. When a concrete hardware fact, configuration value, pin assignment,
-   patch concept, or implementation detail is adopted from another
-   project, preserve provenance by citing the specific source in the
-   relevant technical documentation or source comment.
-6. Prefer the most specific source available: exact file, commit,
-   documentation section, stock-derived artifact, or hardware report,
-   rather than only the project homepage.
+Treat manufacturer implementations as reference evidence, not as
+unquestionable authority.
+
+For relevant hardware changes:
+
+1. Establish the intended hardware behavior and the applicable
+   manufacturer implementation.
+2. Compare the findings against Fre3nder's actual productive kernel
+   tree, drivers, configuration, and device tree.
+3. Identify missing support, incorrect implementations, and relevant
+   differences.
+4. Evaluate the expected benefit and applicability before implementing
+   a change.
+5. Prefer the smallest technically justified correction or adaptation.
+6. Validate the resulting behavior using proportionate tests.
+
+Do not blindly import vendor code or reproduce obsolete implementation
+details. Prefer existing upstream mechanisms where they correctly
+implement the required hardware behavior.
+
+Do not develop independent workarounds when a suitable manufacturer
+correction or established upstream solution exists.
+
+Integration of hardware support does not imply enabling it by default.
+Unused functionality may remain disabled until a concrete project
+requirement exists.
+
+Every investigation is outcome-open. Deferring or rejecting a change
+is an acceptable result when its applicability, benefit, or technical
+justification cannot be established.
+
+External projects, including NebulaOS and OpenKE, remain useful
+supplementary references. Verify their findings against manufacturer
+sources, technical documentation, and Fre3nder's current implementation
+before adoption.
+
+Clearly distinguish:
+
+- documented manufacturer requirements;
+- observed stock firmware behavior;
+- independently verified findings;
+- external findings and unverified hypotheses.
+
+Preserve exact source provenance for adopted hardware settings,
+implementation details, and corrections. Prefer specific commits,
+files, documentation sections, firmware versions, and board artifacts.
+
+Record relevant manufacturer comparisons and integration decisions in
+the existing research documentation, including
+`research/docs/x2000-manufacturer-alignment.md` where applicable.
+
+Keep the investigation proportional to the concrete project goal.
 
 ### Canonical kernel references
 
